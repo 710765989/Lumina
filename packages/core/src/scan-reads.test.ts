@@ -3,7 +3,7 @@ import {orderedScanReads,scanMetadataRead} from './scan-reads.js';
 import * as geography from './geography.js';
 import {scanDirectory} from './index.js';
 import {openDatabase,closeDatabase} from '@lumina/storage';
-import {mkdtemp,writeFile,rm} from 'node:fs/promises';
+import {mkdtemp,writeFile,rm,stat,rename,utimes} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -32,3 +32,27 @@ it('cancels an in-flight metadata window without adding media, then resumes norm
   const resumed=await scanDirectory(db,root);expect(resumed.task.status).toBe('completed');expect(resumed.media).toHaveLength(20);
  }finally{release();mock.mockRestore();closeDatabase(db);await rm(root,{recursive:true,force:true});}
 });
+it('keeps committed scan batches on pause and discards unpublished reads before resuming',async()=>{
+ const root=await mkdtemp(path.join(os.tmpdir(),'lumina-scan-batches-')),db=openDatabase(':memory:');let release!:()=>void,entered=0;
+ const gate=new Promise<void>(resolve=>{release=resolve;});
+ const mock=vi.spyOn(geography,'extractMetadata').mockImplementation(async file=>{entered++;if(Number(path.basename(file,'.jpg'))>=35)await gate;return {width:40,height:30,format:'jpeg'} as any;});
+ try{
+  for(let i=0;i<70;i++)await writeFile(path.join(root,String(i).padStart(3,'0')+'.jpg'),'fixture');
+  const work=scanDirectory(db,root);for(let i=0;i<1000&&entered<39;i++)await new Promise(resolve=>setTimeout(resolve,2));
+  db.prepare("UPDATE tasks SET status='paused' WHERE kind='scan'").run();release();const stopped=await work;
+  // A timed flush may commit fewer than 32 items on a busy disk. The contract
+  // is that published batches survive and unpublished reads are discarded.
+  expect(stopped.task.status).toBe('paused');expect(stopped.task.processed).toBe(stopped.media.length);expect(stopped.media.length).toBeGreaterThan(0);expect(stopped.media.length).toBeLessThan(39);
+  expect(db.prepare('SELECT COUNT(*) AS n FROM media').get()).toEqual({n:stopped.media.length});const committed=new Set(stopped.media.map(row=>row.absolutePath));mock.mockClear();
+  const resumed=await scanDirectory(db,root,{taskId:stopped.task.id});expect(resumed.task.status).toBe('completed');expect(resumed.media).toHaveLength(70);expect(mock.mock.calls.some(([file])=>committed.has(file))).toBe(false);expect(db.pragma('foreign_key_check')).toEqual([]);
+ }finally{release();mock.mockRestore();closeDatabase(db);await rm(root,{recursive:true,force:true,maxRetries:4});}
+});
+it('refreshes a replacement file with the same name, size and mtime but a different identity',async()=>{
+ const root=await mkdtemp(path.join(os.tmpdir(),'lumina-scan-identity-')),db=openDatabase(':memory:');let width=40;
+ const mock=vi.spyOn(geography,'extractMetadata').mockImplementation(async()=>({width,height:30,format:'jpeg'} as any));
+ try{
+  const file=path.join(root,'photo.jpg');await writeFile(file,'original');const first=await scanDirectory(db,root),before=await stat(file);await writeFile(path.join(root,'replacement.tmp'),'replaced');await utimes(path.join(root,'replacement.tmp'),before.atime,before.mtime);await rename(path.join(root,'replacement.tmp'),file);width=80;
+  const result=await scanDirectory(db,root);expect(result.media[0]!.id).toBe(first.media[0]!.id);expect(mock).toHaveBeenCalledTimes(2);expect(JSON.parse((db.prepare('SELECT metadata_json AS value FROM media_details').get() as {value:string}).value).width).toBe(80);
+ }finally{mock.mockRestore();closeDatabase(db);await rm(root,{recursive:true,force:true,maxRetries:4});}
+});
+

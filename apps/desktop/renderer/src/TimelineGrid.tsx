@@ -1,3 +1,4 @@
+import {libraryContentChanged} from '@lumina/contracts';
 import {t,formatMonth} from './i18n';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import {useMediaActivity} from './MediaActivity';
@@ -6,10 +7,13 @@ import {GridLayoutMotion,layoutMotionDuration} from './grid-layout-motion';
 import {uiMotionEnabled} from './useUiMotion';
 import {useExternalMediaDrag} from './useExternalMediaDrag';
 import { type Media, mediaName, bytesText } from './media-types';
-type Props = {renderBadge?:(item:Media)=>ReactNode;renderRowActions?:(item:Media)=>ReactNode;onMonthIds?:(fromMs:number,beforeMs:number)=>Promise<string[]>;selectionSource?:Record<string,unknown>; tagRevision?:unknown;windowKey?:string;startOffset?:number;onStartReached?:()=>void;monthCounts?:Record<string,number>; items: Media[]; thumbnails: Record<string, string>; selected: Set<string>; onToggle: (id: string, event: MouseEvent<HTMLElement>) => void; onOpen: (item: Media) => void; onContextMenu: (item: Media, event: MouseEvent<HTMLElement>) => void; onVisible: (items: Media[]) => void; onEndReached?: () => void; onSelectMany?: (ids: Set<string>) => void; groupByMonth?: boolean; capturedTime?: boolean; editMode?:boolean; view?:'time'|'immersive'|'masonry'|'list'; cardSize?:number; hasMore?:boolean;loadingMore?:boolean };
+import {collapseLivePhotoCompanions,useLivePhotoPairs} from './live-photos';
+type Props = {revealMedia?:{id:string;nonce:number}|null;onRevealMedia?:(id:string)=>void;renderBadge?:(item:Media)=>ReactNode;renderRowActions?:(item:Media)=>ReactNode;onMonthIds?:(fromMs:number,beforeMs:number)=>Promise<string[]>;selectionSource?:Record<string,unknown>; tagRevision?:unknown;windowKey?:string;startOffset?:number;onStartReached?:()=>void;monthCounts?:Record<string,number>; items: Media[]; thumbnails: Record<string, string>; selected: Set<string>; onToggle: (id: string, event: MouseEvent<HTMLElement>) => void; onOpen: (item: Media) => void; onContextMenu: (item: Media, event: MouseEvent<HTMLElement>) => void; onVisible: (items: Media[]) => void; onEndReached?: () => void; onSelectMany?: (ids: Set<string>) => void; groupByMonth?: boolean; capturedTime?: boolean; editMode?:boolean; view?:'time'|'immersive'|'masonry'|'list'; cardSize?:number; hasMore?:boolean;loadingMore?:boolean };
 type CardTag={id:string;name:string;englishName?:string;color:string;directory:boolean};
 type Row = {left?:number;width?:number; top: number; height: number; label?: string; count?: number; items?: Media[] };
-export function TimelineGrid({ renderBadge,renderRowActions,onMonthIds,selectionSource,items, thumbnails, selected, onToggle, onOpen, onContextMenu, onVisible, onEndReached, onSelectMany, groupByMonth = true, capturedTime = false, editMode=false,view='time',cardSize=165,hasMore=false,loadingMore=false,monthCounts,startOffset=0,onStartReached,windowKey='',tagRevision }: Props) {
+export function TimelineGrid({ revealMedia,onRevealMedia,renderBadge,renderRowActions,onMonthIds,selectionSource,items, thumbnails, selected, onToggle, onOpen, onContextMenu, onVisible, onEndReached, onSelectMany, groupByMonth = true, capturedTime = false, editMode=false,view='time',cardSize=165,hasMore=false,loadingMore=false,monthCounts,startOffset=0,onStartReached,windowKey='',tagRevision }: Props) {
+  useLivePhotoPairs();
+  items=collapseLivePhotoCompanions(items);
   const active=useMediaActivity();
   const drag=useExternalMediaDrag({selected,onSelectMany,includeHidden:selectionSource?.hiddenOnly===true,enabled:selectionSource?.scope!=='trash'});
   const viewport = useRef<HTMLDivElement>(null); const [size, setSize] = useState({ width: 900, height: 500 }); const [scroll, setScroll] = useState(0);
@@ -19,7 +23,7 @@ export function TimelineGrid({ renderBadge,renderRowActions,onMonthIds,selection
   const cardWidth=view==='masonry'?Math.max(1,(size.width-(columns-1)*2)/columns):Math.min(cardSize,size.width);const cardHeight=Math.round(cardWidth*.76)+46;const rowHeight=view==='list'?77:cardHeight+2;
   const [cardTags,setCardTags]=useState<Record<string,CardTag[]>>({});const cardTagCache=useRef<Record<string,CardTag[]>>({});const [tagEpoch,setTagEpoch]=useState(0);
   useEffect(()=>{cardTagCache.current={};setTagEpoch(value=>value+1);},[tagRevision]);
-  useEffect(()=>{let timer:number|undefined;const off=window.lumina.onLibraryChanged(()=>{window.clearTimeout(timer);timer=window.setTimeout(()=>{cardTagCache.current={};setTagEpoch(value=>value+1);},250);});return()=>{off();window.clearTimeout(timer);};},[]);
+  useEffect(()=>{let timer:number|undefined;const off=window.lumina.onLibraryChanged(change=>{if(!libraryContentChanged(change))return;window.clearTimeout(timer);timer=window.setTimeout(()=>{cardTagCache.current={};setTagEpoch(value=>value+1);},250);});return()=>{off();window.clearTimeout(timer);};},[]);
   const [preview,setPreview]=useState<string|null>(null);const hoverTimer=useRef<number>();
   useEffect(()=>{const clear=()=>{window.clearTimeout(hoverTimer.current);setPreview(null);};window.addEventListener('blur',clear);window.addEventListener('pointerdown',clear,true);document.addEventListener('visibilitychange',clear);return()=>{clear();window.removeEventListener('blur',clear);window.removeEventListener('pointerdown',clear,true);document.removeEventListener('visibilitychange',clear);};},[]);
   const [visibilityEpoch,setVisibilityEpoch]=useState(0);
@@ -89,6 +93,22 @@ export function TimelineGrid({ renderBadge,renderRowActions,onMonthIds,selection
   useEffect(()=>{const stop=()=>layoutMotion.stop();window.addEventListener('lumina-motion-changed',stop);return()=>{layoutMotion.clear();window.removeEventListener('lumina-motion-changed',stop);};},[layoutMotion]);
   useEffect(()=>{const node=viewport.current;if(!node)return;const remember=()=>{if(previousLayout.current)previousLayout.current.scrollTop=node.scrollTop;};node.addEventListener('scroll',remember);return()=>node.removeEventListener('scroll',remember);},[]);
   useEffect(()=>{const reveal=(event:Event)=>{const id=(event as CustomEvent<string>).detail;const row=rows.find(row=>row.items?.some(item=>item.id===id));const node=viewport.current;if(!row || !node || node.closest('[hidden]'))return;if(row.top<node.scrollTop)node.scrollTop=row.top;else if(row.top+row.height>node.scrollTop+node.clientHeight)node.scrollTop=row.top+row.height-node.clientHeight;setScroll(node.scrollTop);requestAnimationFrame(()=>requestAnimationFrame(()=>node.querySelector<HTMLElement>(`[data-media-id="${CSS.escape(id)}"]`)?.focus({preventScroll:true})));};window.addEventListener('lumina-home-reveal',reveal);return()=>window.removeEventListener('lumina-home-reveal',reveal);},[rows]);
+  const revealComplete=useRef(onRevealMedia);revealComplete.current=onRevealMedia;
+  useEffect(()=>{
+    const node=viewport.current;
+    if(!revealMedia || !active || !node || !node.clientHeight || node.closest('[hidden]'))return;
+    const row=rows.find(row=>row.items?.some(item=>item.id===revealMedia.id));if(!row)return;
+    node.scrollTop=Math.max(0,row.top-(node.clientHeight-row.height)/2);setScroll(node.scrollTop);
+    let frame=requestAnimationFrame(()=>{frame=requestAnimationFrame(()=>{
+      const card=node.querySelector<HTMLElement>(`[data-media-id="${CSS.escape(revealMedia.id)}"]`);
+      if(!card)return;
+      card.focus({preventScroll:true});card.classList.add('media-reveal-target');
+      window.setTimeout(()=>card.classList.remove('media-reveal-target'),1400);
+      revealComplete.current?.(revealMedia.id);
+    });});
+    return()=>cancelAnimationFrame(frame);
+  },[revealMedia?.id,revealMedia?.nonce,active,rows,size.height,size.width,visibilityEpoch]);
+
   const visible = useMemo(() => {
     const windowRows:Row[]=[];
     if(view==='masonry')windowRows.push(...rows.filter(row=>row.top+row.height>=layoutScroll-400&&row.top<layoutScroll+size.height+400));
@@ -113,7 +133,7 @@ export function TimelineGrid({ renderBadge,renderRowActions,onMonthIds,selection
   useEffect(()=>()=>window.clearTimeout(releasePinned.current),[]);
   useEffect(()=>{if(!active){window.clearTimeout(releasePinned.current);pinned.current=new Set();setPreview(null);}},[active]);
   const visibleItems = useMemo(() => visible.flatMap((row) => row.items ?? []), [visible]);
-  useEffect(() => { if (visibleItems.length && !viewport.current?.closest('[hidden]')) onVisible(visibleItems); }, [visibleItems, onVisible,visibilityEpoch]);
+  useEffect(() => { if (active && visibleItems.length && !viewport.current?.closest('[hidden]')) onVisible(visibleItems); }, [active,visibleItems, onVisible,visibilityEpoch]);
   useEffect(()=>{if(viewport.current?.closest('[hidden]'))return;let valid=true;const ids=visibleItems.map(item=>item.id).filter(id=>!cardTagCache.current[id]).slice(0,300);if(!ids.length)return;void window.lumina.command({type:'media.cardTags',mediaIds:ids}).then(result=>{if(valid){cardTagCache.current={...cardTagCache.current,...result};setCardTags(cardTagCache.current);}}).catch(()=>{});return()=>{valid=false;};},[visibleItems,view,tagEpoch,visibilityEpoch]);
   useEffect(() => { const node=viewport.current; if(items.length && node && node.scrollTop+node.clientHeight>=node.scrollHeight-410) onEndReached?.(); }, [items.length,height,scroll,size.height,onEndReached]);
   function updateBox() {

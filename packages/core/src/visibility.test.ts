@@ -27,7 +27,9 @@ it('does not create Windows sync jobs for ordinary tag edits or obsolete queued 
   const {cmd,db,media}=t;await cmd({...(await cmd({type:'organization.settings'})),type:'organization.configure',syncHidden:true});
   const tag=await cmd({type:'tags.create',name:'普通标签'});await cmd({type:'media.addTag',id:media[0].id,tagName:tag.name});await cmd({type:'media.removeTag',id:media[0].id,tagName:tag.name});
   db.prepare('INSERT OR IGNORE INTO windows_visibility_queue(media_id) SELECT id FROM media').run();await cmd({type:'organization.settings'});
-  expect(db.prepare('SELECT COUNT(*) AS n FROM windows_visibility_queue').get()).toEqual({n:0});expect((await cmd({type:'tasks.list',limit:200})).filter((task:any)=>task.kind==='visibility')).toHaveLength(0);
+  // Queue cleanup is scheduled by edits; reading settings must not drain or
+  // synchronously wait for the unrelated file-attribute queue.
+  await vi.waitFor(()=>expect(db.prepare('SELECT COUNT(*) AS n FROM windows_visibility_queue').get()).toEqual({n:0}),{timeout:2000});expect((await cmd({type:'tasks.list',limit:200})).filter((task:any)=>task.kind==='visibility')).toHaveLength(0);
  }finally{await t.close();}
 });
 it('updates tag-hidden statistics incrementally when a single media item gains or clears an exception',async()=>{

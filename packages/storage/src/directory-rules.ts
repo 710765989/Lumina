@@ -1,9 +1,11 @@
+import {ordinaryAlbumTagPaths,type MediaTagAssignment,mediaTagAssignments} from './tag-paths.js';
+import type Database from 'better-sqlite3';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import type {LuminaDatabase} from './index.js';
 import {createTag,createAlbum} from './repository.js';
 import {ancestorTagIds,inheritTagAncestors,tagHierarchy} from './tag-hierarchy.js';
-import {describeTagGraph} from '@lumina/contracts';
+import {describeTagGraph,tagOccurrences} from '@lumina/contracts';
 import {applyOrdinaryAlbumTags,ordinaryAlbumTagIds} from './organization.js';
 
 export function relativeDirectory(value:string){
@@ -58,36 +60,51 @@ export function directoryTagInUse(db:LuminaDatabase,id:string){return Boolean(db
 export function directoryRuleContext(db:LuminaDatabase){const byDirectory=new Map<string,Set<string>>();for(const rule of db.prepare('SELECT l.absolute_path AS root,r.relative_path AS relativePath,r.tag_id AS tagId FROM directory_rules r JOIN library_roots l ON l.id=r.root_id').all() as {root:string;relativePath:string;tagId:string}[]){const key=path.resolve(rule.root,rule.relativePath).toLowerCase();const tags=byDirectory.get(key)??new Set<string>();tags.add(rule.tagId);byDirectory.set(key,tags);}return {byDirectory,
  rules:db.prepare('SELECT r.id,r.tag_id AS tagId,r.relative_path AS relativePath,l.absolute_path AS root FROM directory_rules r JOIN library_roots l ON l.id=r.root_id').all() as {id:string;tagId:string;relativePath:string;root:string}[],
  albums:db.prepare('SELECT s.root_id AS rootId,l.absolute_path AS root,l.label,s.hierarchy FROM directory_settings s JOIN library_roots l ON l.id=s.root_id WHERE s.auto_albums=1').all() as {rootId:string;root:string;label:string;hierarchy:number}[],
- albumChanges:false,albumCache:new Map<string,string>(),ancestors:new Map<string,string[]>(),albumTags:new Map<string,string[]>()
+ tagPathCatalogue:undefined as Map<string,string[][]>|undefined,albumChanges:false,albumCache:new Map<string,string>(),ancestors:new Map<string,string[]>(),albumTags:new Map<string,string[]>(),albumPaths:new Map<string,string[][]>()
 };}
 type Context=ReturnType<typeof directoryRuleContext>;
+const contextStatements=new WeakMap<Context,Map<string,Database.Statement>>();
+function ruleStatement(db:LuminaDatabase,context:Context,sql:string){let statements=contextStatements.get(context);if(!statements){statements=new Map();contextStatements.set(context,statements);}let statement=statements.get(sql);if(!statement){statement=db.prepare(sql);statements.set(sql,statement);}return statement;}
 function boundAlbum(db:LuminaDatabase,context:Context,root:Context['albums'][number],relative:string):string{
  const key=root.rootId+'/'+relative,cached=context.albumCache.get(key);if(cached)return cached;
- let row=db.prepare('SELECT album_id AS id FROM directory_albums WHERE root_id=? AND relative_path=?').get(root.rootId,relative) as {id:string}|undefined;
- if(!row){const base=relative?path.posix.basename(relative):root.label;let name=base;let suffix=2;while(db.prepare('SELECT 1 FROM albums WHERE name=? COLLATE NOCASE').get(name))name=`${base} (${suffix++})`;const album=createAlbum(db,name,`目录相册 · ${path.join(root.root,relative)}`);row={id:album.id};context.albumChanges=true;db.prepare('INSERT INTO directory_albums(root_id,relative_path,album_id) VALUES(?,?,?)').run(root.rootId,relative,row.id);}
+ let row=ruleStatement(db,context,'SELECT album_id AS id FROM directory_albums WHERE root_id=? AND relative_path=?').get(root.rootId,relative) as {id:string}|undefined;
+ if(!row){const base=relative?path.posix.basename(relative):root.label;let name=base;let suffix=2;while(ruleStatement(db,context,'SELECT 1 FROM albums WHERE name=? COLLATE NOCASE').get(name))name=`${base} (${suffix++})`;const album=createAlbum(db,name,`目录相册 · ${path.join(root.root,relative)}`);row={id:album.id};context.albumChanges=true;ruleStatement(db,context,'INSERT INTO directory_albums(root_id,relative_path,album_id) VALUES(?,?,?)').run(root.rootId,relative,row.id);}
  const parent=relative?boundAlbum(db,context,root,path.posix.dirname(relative)==='.'?'':path.posix.dirname(relative)):null;
- const actual=(db.prepare('SELECT parent_id AS parentId FROM albums WHERE id=?').get(row.id) as {parentId:string|null}).parentId;if(actual!==parent){db.prepare('UPDATE albums SET parent_id=? WHERE id=?').run(parent,row.id);context.albumChanges=true;}context.albumCache.set(key,row.id);return row.id;
+ const actual=(ruleStatement(db,context,'SELECT parent_id AS parentId FROM albums WHERE id=?').get(row.id) as {parentId:string|null}).parentId;if(actual!==parent){ruleStatement(db,context,'UPDATE albums SET parent_id=? WHERE id=?').run(parent,row.id);context.albumChanges=true;}context.albumCache.set(key,row.id);return row.id;
 }
 export function applyDirectoryRules(db:LuminaDatabase,mediaId:string,file:string,context=directoryRuleContext(db),options:{tags?:boolean}={}){
- if(db.prepare('SELECT 1 FROM trash_entries WHERE media_id=?').get(mediaId))return;
+ if(ruleStatement(db,context,'SELECT 1 FROM trash_entries WHERE media_id=?').get(mediaId))return;
  if(options.tags!==false){
  const tags=new Set<string>();let directory=path.dirname(path.resolve(file));while(true){for(const id of context.byDirectory.get(directory.toLowerCase())??[])tags.add(id);const parent=path.dirname(directory);if(parent===directory)break;directory=parent;}
- const previous=db.prepare('SELECT tag_id AS id FROM directory_media_tags WHERE media_id=?').all(mediaId) as {id:string}[];
+ const previous=ruleStatement(db,context,'SELECT tag_id AS id FROM directory_media_tags WHERE media_id=?').all(mediaId) as {id:string}[];
  let changed=previous.length!==tags.size || previous.some(row=>!tags.has(row.id));
- for(const row of previous)if(!tags.has(row.id)){db.prepare("DELETE FROM media_tags WHERE media_id=? AND tag_id=? AND EXISTS(SELECT 1 FROM media_tag_origins o WHERE o.media_id=? AND o.tag_id=? AND o.source='directory')").run(mediaId,row.id,mediaId,row.id);db.prepare('DELETE FROM directory_media_tags WHERE media_id=? AND tag_id=?').run(mediaId,row.id);}
- for(const tagId of tags){const inserted=db.prepare('INSERT OR IGNORE INTO media_tags(media_id,tag_id) VALUES(?,?)').run(mediaId,tagId);changed ||= Boolean(inserted.changes);db.prepare("INSERT INTO media_tag_origins(media_id,tag_id,source) VALUES(?,?,'directory') ON CONFLICT(media_id,tag_id) DO UPDATE SET source=CASE WHEN source='ancestor' THEN 'directory' ELSE source END").run(mediaId,tagId);db.prepare('INSERT OR IGNORE INTO directory_media_tags(media_id,tag_id) VALUES(?,?)').run(mediaId,tagId);}
- if(changed){inheritTagAncestors(db,mediaId);}
- // Explicit parent references may have changed without changing the directory leaf.
- for(const id of tags){let ancestors=context.ancestors.get(id);if(!ancestors){ancestors=ancestorTagIds(db,id);context.ancestors.set(id,ancestors);}for(const ancestor of ancestors){const inserted=db.prepare('INSERT OR IGNORE INTO media_tags(media_id,tag_id) VALUES(?,?)').run(mediaId,ancestor);if(inserted.changes)db.prepare("INSERT OR IGNORE INTO media_tag_origins(media_id,tag_id,source) VALUES(?,?,'ancestor')").run(mediaId,ancestor);}}
+ for(const row of previous)if(!tags.has(row.id)){
+  const removed=ruleStatement(db,context,"DELETE FROM media_tag_paths WHERE media_id=? AND tag_id=? AND source='directory'").run(mediaId,row.id);changed ||= Boolean(removed.changes);
+  ruleStatement(db,context,"DELETE FROM media_tags WHERE media_id=? AND tag_id=? AND EXISTS(SELECT 1 FROM media_tag_origins o WHERE o.media_id=? AND o.tag_id=? AND o.source='directory')").run(mediaId,row.id,mediaId,row.id);
+  ruleStatement(db,context,'DELETE FROM directory_media_tags WHERE media_id=? AND tag_id=?').run(mediaId,row.id);
+ }
+ if(tags.size&&!context.tagPathCatalogue){context.tagPathCatalogue=new Map();for(const tag of tagOccurrences(tagHierarchy(db))){const paths=context.tagPathCatalogue.get(tag.id)??[];paths.push(tag.pathIds);context.tagPathCatalogue.set(tag.id,paths);}}
+ for(const tagId of tags){
+  const paths=(context.tagPathCatalogue?.get(tagId)??[]).map(path=>JSON.stringify(path));
+  const removed=ruleStatement(db,context,"DELETE FROM media_tag_paths WHERE media_id=? AND tag_id=? AND source='directory' AND path_json NOT IN(SELECT value FROM json_each(?))").run(mediaId,tagId,JSON.stringify(paths));changed ||= Boolean(removed.changes);
+  for(const path of paths){const inserted=ruleStatement(db,context,"INSERT OR IGNORE INTO media_tag_paths(media_id,tag_id,path_json,source) VALUES(?,?,?,'directory')").run(mediaId,tagId,path);changed ||= Boolean(inserted.changes);}
+  ruleStatement(db,context,'INSERT OR IGNORE INTO directory_media_tags(media_id,tag_id) VALUES(?,?)').run(mediaId,tagId);
+  // Older task snapshots can still carry a direct directory origin.
+  const origin=ruleStatement(db,context,"UPDATE media_tag_origins SET source='ancestor' WHERE media_id=? AND tag_id=? AND source='directory'").run(mediaId,tagId);changed ||= Boolean(origin.changes);
+ }
+ if(changed)inheritTagAncestors(db,mediaId);
  }
  const albums=new Set<string>();
  for(const root of context.albums)if(directoryContains(root.root,file)){albums.add(boundAlbum(db,context,root,''));if(root.hierarchy){let current=path.relative(root.root,path.dirname(file)).split(path.sep).join('/');while(current && current!=='.'){albums.add(boundAlbum(db,context,root,current));current=path.posix.dirname(current);}}}
- for(const row of db.prepare('SELECT album_id AS id,owned FROM directory_album_media WHERE media_id=?').all(mediaId) as {id:string;owned:number}[])if(!albums.has(row.id)){if(row.owned)db.prepare('DELETE FROM album_media WHERE media_id=? AND album_id=?').run(mediaId,row.id);db.prepare('DELETE FROM directory_album_media WHERE media_id=? AND album_id=?').run(mediaId,row.id);}
- for(const albumId of albums){const inserted=db.prepare('INSERT OR IGNORE INTO album_media(album_id,media_id) VALUES(?,?)').run(albumId,mediaId);db.prepare('INSERT OR IGNORE INTO directory_album_media(album_id,media_id,owned) VALUES(?,?,?)').run(albumId,mediaId,inserted.changes?1:0);let tags=context.albumTags.get(albumId);if(!tags){tags=ordinaryAlbumTagIds(db,albumId);context.albumTags.set(albumId,tags);}if(tags.length)applyOrdinaryAlbumTags(db,albumId,[mediaId],tags);}
+ for(const row of ruleStatement(db,context,'SELECT album_id AS id,owned FROM directory_album_media WHERE media_id=?').all(mediaId) as {id:string;owned:number}[])if(!albums.has(row.id)){if(row.owned)ruleStatement(db,context,'DELETE FROM album_media WHERE media_id=? AND album_id=?').run(mediaId,row.id);ruleStatement(db,context,'DELETE FROM directory_album_media WHERE media_id=? AND album_id=?').run(mediaId,row.id);}
+ for(const albumId of albums){const inserted=ruleStatement(db,context,'INSERT OR IGNORE INTO album_media(album_id,media_id) VALUES(?,?)').run(albumId,mediaId);ruleStatement(db,context,'INSERT OR IGNORE INTO directory_album_media(album_id,media_id,owned) VALUES(?,?,?)').run(albumId,mediaId,inserted.changes?1:0);let tags=context.albumTags.get(albumId);if(!tags){tags=ordinaryAlbumTagIds(db,albumId);context.albumTags.set(albumId,tags);}let paths=context.albumPaths.get(albumId);if(!paths){paths=ordinaryAlbumTagPaths(db,albumId);context.albumPaths.set(albumId,paths);}if(tags.length||paths.length)applyOrdinaryAlbumTags(db,albumId,[mediaId],tags,paths);}
 }
 export function mediaCardTags(db:LuminaDatabase,ids:string[]){
  const rows=db.prepare(`SELECT mt.media_id AS mediaId,t.id,t.name,t.english_name AS englishName,COALESCE(o.color,'#2b73df') AS color,COALESCE(o.source='directory',0) AS directory FROM media_tags mt JOIN tags t ON t.id=mt.tag_id LEFT JOIN tag_options o ON o.tag_id=t.id WHERE mt.media_id IN(SELECT value FROM json_each(?)) ORDER BY directory DESC,t.name`).all(JSON.stringify(ids)) as {mediaId:string;id:string;name:string;englishName:string;color:string;directory:number}[];
- const result:Record<string,typeof rows>={};for(const id of ids)result[id]=[];for(const row of rows)result[row.mediaId]!.push(row);return result;
+ const result:Record<string,typeof rows>={};for(const id of ids)result[id]=[];for(const row of rows)result[row.mediaId]!.push(row);const infoByTag=new Map(rows.map(row=>[JSON.stringify([row.mediaId,row.id]),row]));const byMedia:Record<string,MediaTagAssignment[]>={};mediaTagAssignments(db,ids,byMedia);for(const id of ids){const assignments=(byMedia[id]??[]).filter(row=>!row.inherited&&!row.coveredByDescendants);if(assignments.length)result[id]=assignments.map(row=>{const info=infoByTag.get(JSON.stringify([id,row.id]));return {mediaId:id,id:row.pathIds?row.key:row.id,name:row.pathIds?row.path:row.name,englishName:'',color:info?.color??'#2b73df',directory:info?.directory??0};}).sort((a,b)=>b.directory-a.directory||a.name.localeCompare(b.name));}return result;
 }
 
 export function ensureDirectoryAlbums(db:LuminaDatabase,rootId:string,paths:string[]){const context=directoryRuleContext(db),root=context.albums.find(row=>row.rootId===rootId);if(!root)return;db.transaction(()=>{boundAlbum(db,context,root,'');if(root.hierarchy)for(const relative of paths)boundAlbum(db,context,root,relativeDirectory(relative));})();return context.albumChanges;}
+
+
+

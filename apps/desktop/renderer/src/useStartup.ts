@@ -18,7 +18,7 @@ export function useStartup(dataReady:boolean,error:string){
    while(!stopped){
     const completed=cards.filter(card=>{const image=card.querySelector<HTMLImageElement>('.media-placeholder>img:not(.thumbnail-animated-photo)');return image?image.complete&&image.naturalWidth>0:Boolean(card.querySelector('.thumbnail-fallback'));}).length;
     if(completed!==previous){previous=completed;window.lumina.startup({phase:'thumbnails',completed,total:cards.length});}
-    if(completed===cards.length||performance.now()-began>=8000){finished.current=true;document.documentElement.dataset.startup='ready';window.lumina.startup({phase:'ready',completed,total:cards.length});return;}
+    if(completed===cards.length||performance.now()-began>=2000){finished.current=true;document.documentElement.dataset.startup='ready';window.lumina.startup({phase:'ready',completed,total:cards.length});window.dispatchEvent(new Event('lumina-startup-ready'));return;}
     await new Promise(resolve=>setTimeout(resolve,60));
    }
   }

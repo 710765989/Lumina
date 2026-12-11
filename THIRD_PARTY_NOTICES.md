@@ -19,3 +19,11 @@ GeoNames 数据经过字段精简及离线 JSON 转换，来源和修改方式�
 ## 日语读音
 
 Kuromoji 0.1.2（Apache-2.0，https://github.com/takuyaa/kuromoji.js）使用 mecab-ipadic-2.7.0-20070801 词典。发行包 dist/japanese-dict 随附 LICENSE-2.0.txt、完整 NOTICE.md（NAIST / ICOT 条款）及 async、doublearray、lodash、zlibjs 的 MIT 许可证。词典仅用于离线读音，不提供翻译。
+
+## 密码派生与恢复码
+
+hash-wasm 4.12.0（MIT，https://github.com/Daninet/hash-wasm/tree/v4.12.0）提供 Argon2id 的 WebAssembly 实现。固定版本由构建时安装，使用时完全在本地执行，无在线服务费用。完整版权及许可见 [LICENSE-hash-wasm.txt](packages/core/src/data/LICENSE-hash-wasm.txt)。Argon2 C 实现由 Dani Biró 编写，基于 Go crypto 的 Argon2 实现；上游 LICENSE 附带的其他实现署名一并保留。
+
+## node-forge 1.4.4
+
+Used to issue local HTTPS certificates. Distributed under BSD-3-Clause (the BSD option of its dual license). Source: https://github.com/digitalbazaar/forge . Full notice: packages/core/src/data/LICENSE-node-forge.txt. TLS validation and transport use Node.js/OpenSSL.

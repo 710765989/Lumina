@@ -1,3 +1,5 @@
+import {assertTaskCapacity} from './task-capacity.js';
+import {isVaultSource} from '@lumina/storage';
 import {cacheInventoryChanged} from './storage-cache.js';
 import {orderedScanReads,scanMetadataRead} from './scan-reads.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -12,6 +14,7 @@ import { probeVideoMetadata } from './thumbnail.js';
 import type { MediaKind, MediaRecord, TaskRecord, TaskStatus } from '@lumina/contracts';
 import {
   addLibraryRoot,applyDirectoryRules,directoryRuleContext,
+  clearMediaExclusions,
   listLibraryRoots,
   refreshMediaStats,
   syncMediaSearchIndex,
@@ -134,12 +137,16 @@ async function performScanDirectory(db: LuminaDatabase, root: string, options: S
   if (!available()) throw new Error('图库目录已移除或停用，未启动扫描');
   const directoryContext=directoryRuleContext(db);
   const changedFiles: string[]=[];let missingChanged=false;
+  const albumPaths=db.prepare('SELECT d.relative_path AS relative FROM directory_albums d WHERE root_id=?').all(managedId??'') as {relative:string}[];
+  const albumDirectoryChanged=Boolean(options.changedPaths?.some(file=>albumPaths.some(row=>path.resolve(root,row.relative).toLowerCase()===path.resolve(file).toLowerCase())));
+  if(albumDirectoryChanged)db.prepare('UPDATE library_query_revision SET revision=revision+1 WHERE id=1').run();
   if(options.changedPaths)for(const changed of [...new Set(options.changedPaths)]){
     const relative=path.relative(root,changed);if(relative==='..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative))continue;
     try {const info=await stat(changed);if(info.isDirectory())changedFiles.push(...await listFiles(changed));else if(info.isFile())changedFiles.push(changed);}
     catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT' && available())for(const row of db.prepare('SELECT id,absolute_path AS path FROM media WHERE absolute_path=? OR absolute_path LIKE ? ESCAPE char(92)').all(changed,`${(changed+path.sep).replace(/[\\%_]/gu,'\\$&')}%`) as {id:string;path:string}[])missingChanged=Boolean(db.prepare('INSERT INTO media_details(media_id,missing) VALUES(?,1) ON CONFLICT(media_id) DO UPDATE SET missing=1 WHERE media_details.missing<>1').run(row.id).changes)||missingChanged;}
   }
-  let files = (options.retryFiles ?? (options.changedPaths ? [...new Set(changedFiles)] : await listFiles(root))).filter((filePath) => mediaKindFromPath(filePath) !== 'unknown');
+  const excluded=db.prepare('SELECT 1 FROM media_exclusions WHERE absolute_path=? COLLATE NOCASE');
+  let files = (options.retryFiles ?? (options.changedPaths ? [...new Set(changedFiles)] : await listFiles(root))).filter((filePath) => mediaKindFromPath(filePath) !== 'unknown'&&!isVaultSource(db,filePath)&&!excluded.get(filePath));
   if(options.changedPaths){
     const changed:string[]=[];
     for(const file of files){
@@ -149,7 +156,7 @@ async function performScanDirectory(db: LuminaDatabase, root: string, options: S
       }catch{changed.push(file);}
     }
     files=changed;
-    if(!files.length){if(missingChanged){refreshMediaStats(db);cacheInventoryChanged(db);options.notify?.();}const prior=db.prepare("SELECT id,kind,status,processed,total,error_code AS errorCode FROM tasks WHERE kind='scan' AND status='completed' AND json_extract(payload_json,'$.rootId')=? AND json_extract(payload_json,'$.incremental')=1 ORDER BY created_at DESC LIMIT 1").get(managedId) as TaskRecord|undefined;return {task:prior??{id:'unchanged',kind:'scan',status:'completed',processed:0,total:0,errorCode:null},media:[]};}
+    if(!files.length){if(missingChanged||albumDirectoryChanged){refreshMediaStats(db);cacheInventoryChanged(db);options.notify?.();}const prior=db.prepare("SELECT id,kind,status,processed,total,error_code AS errorCode FROM tasks WHERE kind='scan' AND status='completed' AND json_extract(payload_json,'$.rootId')=? AND json_extract(payload_json,'$.incremental')=1 ORDER BY created_at DESC LIMIT 1").get(managedId) as TaskRecord|undefined;return {task:prior??{id:'unchanged',kind:'scan',status:'completed',processed:0,total:0,errorCode:null},media:[]};}
   }
   if (!available()) throw new Error('图库目录已移除或停用，未启动扫描');
   const priorBackground=options.changedPaths ? db.prepare("SELECT id FROM tasks WHERE kind='scan' AND status='completed' AND json_extract(payload_json,'$.rootId')=? AND json_extract(payload_json,'$.incremental')=1 ORDER BY created_at DESC LIMIT 1").get(managedId) as {id:string}|undefined : undefined;
@@ -157,6 +164,7 @@ async function performScanDirectory(db: LuminaDatabase, root: string, options: S
   const previousTask = options.retryFiles ? db.prepare('SELECT total,processed FROM tasks WHERE id=?').get(taskId) as {total:number;processed:number} | undefined : undefined;
   const completedBefore = previousTask ? Math.max(0,previousTask.processed-files.length) : 0;
   const total = previousTask?.total ?? files.length;
+  if(!options.changedPaths&&!db.prepare("SELECT 1 FROM tasks WHERE kind='directory-rules' AND ?=id||'-scan'").get(taskId))assertTaskCapacity(db,taskId);
   db.prepare("DELETE FROM media_fts WHERE media_id IN (SELECT id FROM media WHERE kind='unknown')").run();
   db.prepare("DELETE FROM media WHERE kind='unknown'").run();
   db.prepare("INSERT INTO tasks(id, kind, status, total,processed,payload_json) VALUES (?, 'scan', 'running', ?,?,?) ON CONFLICT(id) DO UPDATE SET status='running',total=excluded.total,processed=excluded.processed,error_message=NULL,payload_json=excluded.payload_json").run(taskId, total, completedBefore, JSON.stringify({ root, rootId: managedId, incremental:Boolean(options.changedPaths) }));
@@ -171,8 +179,26 @@ async function performScanDirectory(db: LuminaDatabase, root: string, options: S
   let lastNotify=Date.now(),lastStats=Date.now();
   const taskState=db.prepare('SELECT status FROM tasks WHERE id=?');
   const running=()=>available() && (taskState.get(taskId) as {status:string}|undefined)?.status==='running';
+  const writes:{filePath:string;ordinal:number;commit:()=>void}[]=[];
+  let lastCommit=Date.now();
+  const flush=()=>{
+    if(!writes.length)return;
+    const batch=writes.splice(0);
+    // Do not publish buffered metadata after pause, removal or disable.
+    if(!running()){processed-=batch.length;return;}
+    db.transaction(()=>{
+      for(const item of batch){
+        try{db.transaction(item.commit)();}catch(error){
+          const message=error instanceof Error?error.message:String(error);failures.push({path:item.filePath,error:message});
+          const fileId=createHash('sha256').update(item.filePath).digest('hex').slice(0,32);
+          db.prepare("INSERT OR REPLACE INTO job_items(task_id,media_id,status,error,file_path,ordinal) VALUES(?,?,'failed',?,?,?)").run(taskId,fileId,message,item.filePath,item.ordinal);
+        }
+      }
+      db.prepare('UPDATE tasks SET processed=?,updated_at=CURRENT_TIMESTAMP WHERE id=?').run(processed,taskId);
+    })();lastCommit=Date.now();
+  };
   const read=async(filePath:string)=>{
-    if(!running())return null;
+    if(!running()||isVaultSource(db,filePath))return null;
     return scanMetadataRead(mediaKindFromPath(filePath)==='video',async()=>{
       if(!running())return null;
     const info = await stat(filePath);
@@ -180,7 +206,7 @@ async function performScanDirectory(db: LuminaDatabase, root: string, options: S
     const previous = db.prepare('SELECT m.id,m.fingerprint,m.captured_at_ms AS capturedAtMs,d.metadata_json AS metadata,d.missing,d.file_identity AS fileIdentity FROM media m LEFT JOIN media_details d ON d.media_id=m.id WHERE m.absolute_path=?').get(filePath) as {id:string;fingerprint:string;capturedAtMs:number|null;metadata:string|null;missing:number;fileIdentity:string|null}|undefined;
     const unchanged = previous?.fingerprint === createHash('sha256').update(`${filePath}\0${info.size}\0${info.mtimeMs}`).digest('hex');
     const savedMetadata=previous?.metadata ? JSON.parse(previous.metadata) : null;
-    const metadata = unchanged && savedMetadata?.width ? savedMetadata : kind === 'photo' ? scannedGeography(await extractMetadata(filePath),savedMetadata??{}) : await probeVideoMetadata(filePath);
+    const metadata = unchanged && previous?.fileIdentity===`${info.dev}:${info.ino}` && savedMetadata?.width ? savedMetadata : kind === 'photo' ? scannedGeography(await extractMetadata(filePath),savedMetadata??{}) : await probeVideoMetadata(filePath);
       return {info,kind,previous,unchanged,savedMetadata,metadata};
     });
   };
@@ -189,49 +215,55 @@ async function performScanDirectory(db: LuminaDatabase, root: string, options: S
     if(!running())break;
     try {
     if(result.error)throw result.error;
-    if(!result.value)break;
+    if(!result.value){if(!running())break;continue;}
     const {info,kind,previous,unchanged,savedMetadata,metadata}=result.value;
     const capturedAtMs = 'capturedAtMs' in metadata && typeof metadata.capturedAtMs === 'number' ? metadata.capturedAtMs : null;
     const fingerprint = createHash('sha256').update(`${filePath}\0${info.size}\0${info.mtimeMs}`).digest('hex');
-    let id = createHash('sha256').update(filePath).digest('hex').slice(0, 32);
+    let id = createHash('sha256').update(filePath).digest('hex').slice(0, 32),renamed=false;
     const existing = db.prepare('SELECT id FROM media WHERE absolute_path=?').get(filePath) as { id: string } | undefined;
     if (existing) id = existing.id;
     else if (info.ino) {
       const previous = db.prepare('SELECT m.id,m.absolute_path AS path FROM media m JOIN media_details d ON d.media_id=m.id WHERE d.file_identity=? AND NOT EXISTS(SELECT 1 FROM trash_entries t WHERE t.media_id=m.id)').get(`${info.dev}:${info.ino}`) as { id: string; path: string } | undefined;
       if (previous) {
         let missing = false; try { await stat(previous.path); } catch (error) { missing = (error as NodeJS.ErrnoException).code === 'ENOENT'; }
-        if (missing && running()) { id = previous.id; db.prepare('UPDATE media SET absolute_path=? WHERE id=?').run(filePath, id); }
+        if (missing && running()) { id = previous.id;renamed=true; }
       }
     }
     const record = { id, absolutePath: filePath, kind, sizeBytes: info.size, modifiedAtMs: info.mtimeMs, capturedAtMs, fingerprint };
     // A root may be disabled/removed while EXIF or filesystem reads are pending.
     if(!available() || (db.prepare('SELECT status FROM tasks WHERE id=?').get(taskId) as {status:string}).status!=='running')break;
-    if(!(unchanged && savedMetadata && previous?.missing===0 && previous?.fileIdentity)) db.transaction(() => {
+    if(isVaultSource(db,filePath))continue;
+    writes.push({filePath,ordinal:processed+1,commit:()=>{
+    if(isVaultSource(db,filePath))return;
+    if(renamed)db.prepare('UPDATE media SET absolute_path=? WHERE id=?').run(filePath,id);
+    if(!(unchanged && savedMetadata && previous?.missing===0 && previous?.fileIdentity===`${info.dev}:${info.ino}`)) {
       insert.run({ ...record,fileName: path.basename(filePath) });
       db.prepare(`INSERT INTO media_details(media_id,metadata_json,file_identity,missing) VALUES(?,?,?,0)
         ON CONFLICT(media_id) DO UPDATE SET metadata_json=json_patch(media_details.metadata_json,excluded.metadata_json),file_identity=excluded.file_identity,missing=0`).run(id, JSON.stringify(metadata), info.ino ? `${info.dev}:${info.ino}` : null);
-      syncMediaSearchIndex(db, record);
-    })();
-    db.transaction(()=>applyDirectoryRules(db,id,filePath,directoryContext))();
+      syncMediaSearchIndex(db, record,!existing&&!renamed);
+    }
+    applyDirectoryRules(db,id,filePath,directoryContext);
     media.push(record);
+    }});
     } catch (error) {
-      const message=error instanceof Error ? error.message : String(error);failures.push({ path: filePath, error: message });
-      const fileId=createHash('sha256').update(filePath).digest('hex').slice(0,32);
-      db.prepare("INSERT OR REPLACE INTO job_items(task_id,media_id,status,error,file_path,ordinal) VALUES(?,?,'failed',?,?,?)").run(taskId,fileId,message,filePath,processed+1);
+      writes.push({filePath,ordinal:processed+1,commit:()=>{throw error;}});
     }
     processed++;
-    if(processed%32===0 || processed===total) db.prepare('UPDATE tasks SET processed=?,updated_at=CURRENT_TIMESTAMP WHERE id=?').run(processed, taskId);
+    if(writes.length>=32||Date.now()-lastCommit>=200||processed===total)flush();
     if(Date.now()-lastNotify>=1000 || processed===total){if(Date.now()-lastStats>=5000){refreshMediaStats(db);lastStats=Date.now();}options.notify?.();lastNotify=Date.now();}
-    if(processed%32===0)await new Promise(resolve=>setTimeout(resolve,0));
+    if(processed%32===0)await new Promise<void>(resolve=>setImmediate(resolve));
   }
+  flush();
   if (available() && !options.retryFiles && !options.changedPaths && processed === files.length) {
+    db.prepare('UPDATE library_query_revision SET revision=revision+1 WHERE id=1').run();
     const indexed = new Set(media.map((record) => record.id));
-    for (const row of db.prepare('SELECT m.id,m.absolute_path AS path FROM media m WHERE NOT EXISTS(SELECT 1 FROM trash_entries t WHERE t.media_id=m.id)').all() as { id: string; path: string }[]) {
+    const markMissing=db.prepare('INSERT INTO media_details(media_id,missing) VALUES(?,1) ON CONFLICT(media_id) DO UPDATE SET missing=1 WHERE media_details.missing<>1');
+    db.transaction(()=>{for (const row of db.prepare('SELECT m.id,m.absolute_path AS path FROM media m WHERE NOT EXISTS(SELECT 1 FROM trash_entries t WHERE t.media_id=m.id)').all() as { id: string; path: string }[]) {
       const relative = path.relative(root, row.path);
       if (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative) && !indexed.has(row.id)) {
-        missingChanged=Boolean(db.prepare('INSERT INTO media_details(media_id,missing) VALUES(?,1) ON CONFLICT(media_id) DO UPDATE SET missing=1 WHERE media_details.missing<>1').run(row.id).changes)||missingChanged;
+        missingChanged=Boolean(markMissing.run(row.id).changes)||missingChanged;
       }
-    }
+    }})();
   }
   db.prepare('UPDATE tasks SET processed=?,updated_at=CURRENT_TIMESTAMP WHERE id=?').run(processed,taskId);
   refreshMediaStats(db);
@@ -248,6 +280,9 @@ export async function addAndScanLibraryRoot(
   label = absolutePath,
 ): Promise<{ root: LibraryRootRecord; task: TaskRecord; media: MediaRecord[] }> {
   const root = addLibraryRoot(db, absolutePath, label);
+  // Explicitly adding a directory is the opt-in escape hatch for a previous
+  // "remove from library" decision.
+  clearMediaExclusions(db, absolutePath);
   const result = await scanDirectory(db, absolutePath, {rootId:root.id});
   return { root, ...result };
 }
@@ -275,4 +310,15 @@ export function updateTaskStatus(db: LuminaDatabase, id: string, status: TaskSta
 }
 
 export { LibraryService } from './service.js';
+export {applyPendingRestore} from './library-backup.js';
 export { generateMediaThumbnail, generatePhotoThumbnail, generateVideoThumbnail, getCachedThumbnail, thumbnailCachePath, type ThumbnailOptions, type ThumbnailResult } from './thumbnail.js';
+
+export {acquireCoreLease} from './core-lease.js';
+export {startSecurityPipe,connectSecurityPipe} from './security-pipe.js';
+
+export {userErrorMessage} from '@lumina/contracts';
+
+export {m3SecurityMessages} from '@lumina/contracts';
+
+export {createLibraryChangeReader} from './library-change.js';
+

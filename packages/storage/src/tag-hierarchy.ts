@@ -1,3 +1,4 @@
+import {repairMediaTagPaths} from './tag-paths.js';
 import type { LuminaDatabase } from './index.js';
 import {describeTagGraph,tagParents,tagReferenceChange,type TagNode} from '@lumina/contracts';
 import {assertSameTagType} from './tag-types.js';
@@ -28,9 +29,11 @@ export function inheritTagAncestors(db:LuminaDatabase,mediaScope?:string|readonl
     RETURNING media_id AS mediaId,tag_id AS tagId`).all(...parameters) as {mediaId:string;tagId:string}[];
   const origin=db.prepare("INSERT OR IGNORE INTO media_tag_origins(media_id,tag_id,source) VALUES(?,?,'ancestor')");
   for(const row of inserted)origin.run(row.mediaId,row.tagId);
+  const pathRows=db.prepare(`INSERT OR IGNORE INTO media_tags(media_id,tag_id) SELECT p.media_id,j.value FROM media_tag_paths p,json_each(p.path_json) j JOIN tags t ON t.id=j.value WHERE 1 ${scope.replace('media_id','p.media_id')} RETURNING media_id AS mediaId,tag_id AS tagId`).all(...parameters) as {mediaId:string;tagId:string}[];
+  for(const row of pathRows)origin.run(row.mediaId,row.tagId);
 }
 
-export function setTagParents(db:LuminaDatabase,id:string,parentIds:string[]){
+export function setTagParents(db:LuminaDatabase,id:string,parentIds:string[],repairPaths=true){
   return db.transaction(()=>{
     assertSameTagType(db,id,parentIds,'parent');
     const tree=tagHierarchy(db);if(!tree.some(row=>row.id===id))throw new Error('标签不存在');const parents=[...new Set(parentIds)].sort();
@@ -38,7 +41,7 @@ export function setTagParents(db:LuminaDatabase,id:string,parentIds:string[]){
     describeTagGraph(tree.map(row=>row.id===id?{...row,parentIds:parents}:row));
     const descendants=descendantTagIds(db,id);const affected=(db.prepare('SELECT DISTINCT media_id AS id FROM media_tags WHERE tag_id IN(SELECT value FROM json_each(?))').all(JSON.stringify(descendants)) as {id:string}[]).map(row=>row.id);
     db.prepare('DELETE FROM tag_edges WHERE child_id=?').run(id);const insert=db.prepare('INSERT INTO tag_edges(parent_id,child_id) VALUES(?,?)');for(const parent of parents)insert.run(parent,id);
-    inheritTagAncestors(db,affected);
+    if(repairPaths)repairMediaTagPaths(db);inheritTagAncestors(db,affected);
   })();
 }
 export function reparentTag(db:LuminaDatabase,id:string,parentId:string|null){return setTagParents(db,id,parentId?[parentId]:[]);}
@@ -65,5 +68,5 @@ export function tagDeletionPreview(db:LuminaDatabase,id:string){
   const tree=tagHierarchy(db),tag=tree.find(row=>row.id===id);if(!tag)throw new Error('标签不存在');const ids=descendantTagIds(db,id),exclusive=exclusiveTagBranch(db,id);
   const rules=db.prepare('SELECT rule_json AS rule FROM smart_albums').all() as {rule:string}[];
   const countAlbums=(targets:string[])=>rules.filter(row=>{const rule=JSON.parse(row.rule);return [...rule.tags,...rule.notTags].some((item:string)=>targets.includes(item));}).length;
-  return {tag,parents:tree.filter(row=>tag.parentIds.includes(row.id)),children:tree.filter(row=>row.id!==id && ids.includes(row.id)),exclusiveChildren:tree.filter(row=>row.id!==id && exclusive.includes(row.id)),sharedChildren:tree.filter(row=>ids.includes(row.id) && !exclusive.includes(row.id)),smartAlbums:countAlbums([id]),cascadeSmartAlbums:countAlbums(exclusive),mediaCount:(db.prepare('SELECT COUNT(DISTINCT media_id) AS total FROM media_tags WHERE tag_id=?').get(id) as {total:number}).total};
+  return {cascadeMediaCount:(db.prepare('SELECT COUNT(DISTINCT media_id) AS total FROM media_tags WHERE tag_id IN(SELECT value FROM json_each(?))').get(JSON.stringify(exclusive)) as {total:number}).total,tag,parents:tree.filter(row=>tag.parentIds.includes(row.id)),children:tree.filter(row=>row.id!==id && ids.includes(row.id)),exclusiveChildren:tree.filter(row=>row.id!==id && exclusive.includes(row.id)),sharedChildren:tree.filter(row=>ids.includes(row.id) && !exclusive.includes(row.id)),smartAlbums:countAlbums([id]),cascadeSmartAlbums:countAlbums(exclusive),mediaCount:(db.prepare('SELECT COUNT(DISTINCT media_id) AS total FROM media_tags WHERE tag_id=?').get(id) as {total:number}).total};
 }

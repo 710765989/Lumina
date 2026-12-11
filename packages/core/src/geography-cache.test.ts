@@ -3,7 +3,7 @@ import {mkdtemp,mkdir,writeFile,rm,stat,utimes} from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import sharp from 'sharp';
-import {openDatabase,closeDatabase,rawMedia,createTag,createAlbum} from '@lumina/storage';
+import {migrateLegacyTagPaths,openDatabase,closeDatabase,rawMedia,createTag,createAlbum} from '@lumina/storage';
 import {LibraryService} from './service.js';
 import * as geography from './geography.js';
 
@@ -103,7 +103,7 @@ it('uses ordinary tags and SQL paging, sorting and filters inside a city',async(
   expect(await t.command({type:'geo.media',...scope,limit:1,offset:1})).toHaveLength(0);
  }finally{await t.close();}
 });
-it('cleans only provenance-owned legacy collections, preserves media, places and manual references, and is repeatable',async()=>{
+for(const converted of [false,true])it(`cleans provenance-owned collections before/after path migration (${converted}) without losing manual references`,async()=>{
  const t=await setup();try{
   const auto=createTag(t.db,'地点·旧自动城市'),manual=createTag(t.db,'地点·手动同前缀'),used=createTag(t.db,'地点·手动沿用'),ruleTag=createTag(t.db,'地点·被规则使用');
   for(const id of [auto,used,ruleTag])t.db.prepare("UPDATE tag_options SET source='geo' WHERE tag_id=?").run(id);
@@ -112,6 +112,7 @@ it('cleans only provenance-owned legacy collections, preserves media, places and
   const album=createAlbum(t.db,'旧地点相册'),ordinary=createAlbum(t.db,'普通相册'),smart=createAlbum(t.db,'手动规则相册');
   t.db.prepare("INSERT INTO smart_albums(album_id,rule_json,source) VALUES(?,?,'geo')").run(album.id,JSON.stringify({relation:'AND',tags:[auto],notTags:[],excludedMediaIds:[]}));
   t.db.prepare("INSERT INTO smart_albums(album_id,rule_json,source) VALUES(?,?,'user')").run(smart.id,JSON.stringify({relation:'AND',tags:[ruleTag],notTags:[],excludedMediaIds:[]}));
+  if(converted)migrateLegacyTagPaths(t.db);
   const before=rawMedia(t.db,t.located.id)!.metadata;const preview=await t.command({type:'geo.cleanupPreview'});expect(preview).toMatchObject({albums:1,tags:3,links:2});
   await t.command({type:'geo.cleanup',revision:preview.revision});expect((await t.command({type:'albums.list'})).map((row:any)=>row.id).sort()).toEqual([ordinary.id,smart.id].sort());
   expect((await t.command({type:'tags.list'})).map((row:any)=>row.id)).toEqual(expect.arrayContaining([manual,used,ruleTag]));expect(t.db.prepare('SELECT 1 FROM tags WHERE id=?').get(auto)).toBeUndefined();

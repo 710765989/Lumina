@@ -39,7 +39,7 @@ async function readCachedThumbnail(record:MediaRecord,cacheRoot:string,options:T
   const file=await stat(cachePath);if(!file.isFile()||!file.size)return null;
   const stamp=thumbnailStamp(file),known=verifiedThumbnails.get(cachePath);
   if(known?.stamp===stamp){verifiedThumbnails.delete(cachePath);verifiedThumbnails.set(cachePath,known);return known.result;}
-  if(!ownsSlot)await thumbnailSlot();
+  if(!ownsSlot)await validationSlot();
   try{
    const current=await stat(cachePath),currentStamp=thumbnailStamp(current),verified=verifiedThumbnails.get(cachePath);
    if(verified?.stamp===currentStamp)return verified.result;
@@ -49,8 +49,10 @@ async function readCachedThumbnail(record:MediaRecord,cacheRoot:string,options:T
    const after=await stat(cachePath);if(thumbnailStamp(after)!==currentStamp)return null;
    const result={cachePath,width:info.width,height:info.height,bytes:after.size};rememberVerified(result,after);
    if(options.isCurrent&&!options.isCurrent())return null;
-   await pruneThumbnailVariants(cacheRoot,record,cachePath,options.onPruned,options.isCurrent);return result;
-  }finally{if(!ownsSlot)releaseThumbnailSlot();}
+   // Cache reads must not enumerate the cache directory or wait for video
+   // generation. Variant cleanup runs when publishing new thumbnails.
+   return result;
+  }finally{if(!ownsSlot)releaseValidationSlot();}
  }catch(error){
   if(['EACCES','EPERM','EBUSY'].includes((error as NodeJS.ErrnoException).code??''))throw error;
   verifiedThumbnails.delete(cachePath);return null;
@@ -133,7 +135,7 @@ export async function probeVideoMetadata(file:string) {
   const dimensions=stream.match(/(?:,|\s)(\d{2,6})x(\d{2,6})(?:[,\s])/u);if(!dimensions)throw new Error('无法识别视频画面');
   const duration=report.match(/Duration:\s*(\d+):(\d+):([\d.]+)/u);
   const captured=report.match(/creation_time\s*:\s*(\S+)/u)?.[1];const capturedAtMs=captured?Date.parse(captured):NaN;
-  return {width:Number(dimensions[1]),height:Number(dimensions[2]),duration:duration?Number(duration[1])*3600+Number(duration[2])*60+Number(duration[3]):null,videoCodec:stream.match(/Video:\s*([^,\s]+)/u)?.[1] ?? '',format:path.extname(file).slice(1),capturedAtMs:Number.isFinite(capturedAtMs)?capturedAtMs:null};
+  return {livePhotoIdentifier:report.match(/(?:com\.apple\.quicktime\.content\.identifier|content\.identifier)\s*:\s*([a-f0-9-]{36})/iu)?.[1]?.toLowerCase()??null,width:Number(dimensions[1]),height:Number(dimensions[2]),duration:duration?Number(duration[1])*3600+Number(duration[2])*60+Number(duration[3]):null,videoCodec:stream.match(/Video:\s*([^,\s]+)/u)?.[1] ?? '',format:path.extname(file).slice(1),capturedAtMs:Number.isFinite(capturedAtMs)?capturedAtMs:null};
 }
 
 async function writeVideoThumbnail(
@@ -165,6 +167,10 @@ async function writeVideoThumbnail(
 }
 
 const pendingThumbnails = new Map<string, Promise<ThumbnailResult>>();
+let activeValidationWorkers=0;
+const validationWaiters:Array<()=>void>=[];
+async function validationSlot(){if(activeValidationWorkers<4){activeValidationWorkers++;return;}await new Promise<void>(resolve=>validationWaiters.push(resolve));}
+function releaseValidationSlot(){const next=validationWaiters.shift();if(next)next();else activeValidationWorkers--;}
 let activeThumbnailWorkers = 0;
 const thumbnailWaiters: Array<() => void> = [];
 async function thumbnailSlot() {

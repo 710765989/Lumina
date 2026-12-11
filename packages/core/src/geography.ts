@@ -1,3 +1,4 @@
+import {photoLiveIdentifiers} from './live-photo-identifiers.js';
 import exifr from 'exifr';
 import sharp from 'sharp';
 import cityRows from './data/cities.json' with { type: 'json' };
@@ -60,6 +61,8 @@ export async function extractMetadata(file: string) {
     width: (metadata.orientation ?? 0) >= 5 ? metadata.height : metadata.width,
     height: (metadata.orientation ?? 0) >= 5 ? metadata.width : metadata.height,
     format: metadata.format, colorSpace: metadata.space, orientation: metadata.orientation,
+    livePhotoIdentifier:[...photoLiveIdentifiers(Buffer.concat([metadata.exif??Buffer.alloc(0),metadata.xmp??Buffer.alloc(0)]))][0]??null,
+    motionPhoto:Number(exif.MotionPhoto)>0||Number(exif.MicroVideo)>0||Number(exif.MicroVideoOffset)>0||Number(exif.MotionPhotoOffset)>0,
     animationVersion:1,animated:(metadata.pages??1)>1 && ['gif','webp','png'].includes(metadata.format??''),frames:metadata.pages??1,
     capturedAtMs: taken instanceof Date && Number.isFinite(taken.getTime()) ? taken.getTime() : null,
     camera: [exif.Make, exif.Model].filter(Boolean).join(' '), lens: exif.LensModel ?? '',

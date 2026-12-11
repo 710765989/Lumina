@@ -1,0 +1,14 @@
+import {createRequire} from 'node:module';
+import {cp,mkdir} from 'node:fs/promises';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..'),desktop=path.join(root,'apps/desktop'),require=createRequire(path.join(desktop,'package.json'));
+await mkdir(path.join(desktop,'dist/mobile'),{recursive:true});
+await require('esbuild').build({entryPoints:[path.join(desktop,'mobile/main.tsx')],outfile:path.join(desktop,'dist/mobile/app.js'),bundle:true,minify:true,platform:'browser',target:['safari15','chrome100'],jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'},legalComments:'none'});
+await cp(path.join(desktop,'mobile/index.html'),path.join(desktop,'dist/mobile/index.html'));
+await cp(path.join(desktop,'mobile/manifest.webmanifest'),path.join(desktop,'dist/mobile/manifest.webmanifest'));
+const sharp=require('sharp'),icon=path.join(desktop,'assets/lumina-album-icon.png'),icons=path.join(desktop,'dist/mobile/icons');
+await mkdir(icons,{recursive:true});
+for(const size of [180,192,512])await sharp(icon).resize(size,size,{fit:'contain',background:'#f6f8fc'}).png().toFile(path.join(icons,`app-${size}.png`));
+const mark=await sharp(icon).resize(320,320,{fit:'contain',background:'#f6f8fc'}).png().toBuffer();
+await sharp({create:{width:512,height:512,channels:4,background:'#f6f8fc'}}).composite([{input:mark,gravity:'centre'}]).png().toFile(path.join(icons,'app-maskable-512.png'));

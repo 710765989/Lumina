@@ -1,6 +1,6 @@
 {
   "name": "@lumina/desktop",
-  "version": "1.0.1",
+  "version": "2.0.0",
   "description": "光匣 Lumina 本地照片和视频管理器",
   "author": "Lumina",
   "private": true,
@@ -36,3 +36,7 @@
     "wait-on": "^8.0.1"
   }
 }
+
+
+
+

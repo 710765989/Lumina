@@ -1,0 +1,11 @@
+import path from 'node:path';
+import {access} from 'node:fs/promises';
+import {execFileSync} from 'node:child_process';
+const file=path.resolve(process.argv[2]??''),version=process.argv[3],tool=process.env.LUMINA_RCEDIT_PATH;
+if(process.platform!=='win32'||!file.toLowerCase().endsWith('.exe')||!/^\d+\.\d+\.\d+(?:\.\d+)?$/u.test(version??'')||!tool)throw Error('请指定新打包的EXE、版本，以及本机缓存的 LUMINA_RCEDIT_PATH');
+await access(file);await access(tool);
+execFileSync(tool,[file,'--set-file-version',version,'--set-product-version',version,'--set-version-string','FileDescription','Lumina','--set-version-string','ProductName','Lumina'],{windowsHide:true,stdio:'pipe'});
+const script="$ProgressPreference='SilentlyContinue';$v=(Get-Item -LiteralPath $env:LUMINA_EXE_VERIFY_PATH).VersionInfo;$v|Select-Object FileDescription,ProductName,FileVersion,ProductVersion|ConvertTo-Json -Compress";
+const metadata=JSON.parse(execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')],{encoding:'utf8',windowsHide:true,env:{...process.env,LUMINA_EXE_VERIFY_PATH:file}}));
+if(metadata.FileDescription!=='Lumina'||metadata.ProductName!=='Lumina'||!String(metadata.FileVersion).startsWith(version)||!String(metadata.ProductVersion).startsWith(version))throw Error('EXE显示名称或版本核验失败');
+console.log(JSON.stringify(metadata));

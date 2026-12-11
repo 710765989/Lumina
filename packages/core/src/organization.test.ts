@@ -1,6 +1,7 @@
 import { mkdtemp, mkdir, writeFile, readFile, unlink, rename, stat, rm } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
+import {createHash} from 'node:crypto';
 import sharp from 'sharp';
 import exifr from 'exifr';
 import { beforeEach, afterEach, describe, it, expect } from 'vitest';
@@ -230,6 +231,10 @@ describe('M2 organization workflows', () => {
   it('checks recycled content before purge and refreshes identity after restoring elsewhere', async () => {
     const item=media[0];await command({type:'trash.put',mediaIds:[item.id]});
     const [entry]=await command({type:'trash.list'});const original=await readFile(entry.storedPath);
+    // Legacy/copy entries retain a checksum and can verify externally restored
+    // bytes even when timestamps changed; hash-free entries are tested separately.
+    const stored=db.prepare('SELECT snapshot_json AS snapshot FROM trash_entries WHERE media_id=?').get(item.id) as {snapshot:string};
+    db.prepare('UPDATE trash_entries SET snapshot_json=? WHERE media_id=?').run(JSON.stringify({...JSON.parse(stored.snapshot),sha256:createHash('sha256').update(original).digest('hex')}),item.id);
     const changed=Buffer.from(original);changed[changed.length-1]=changed[changed.length-1]!^1;await writeFile(entry.storedPath,changed);
     const blocked=await command({type:'trash.purge',mediaIds:[item.id],destination:'permanent'});
     expect(blocked[0]).toMatchObject({ok:false,error:expect.stringContaining('内容已变化')});

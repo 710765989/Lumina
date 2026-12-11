@@ -7,6 +7,7 @@ export class ThumbnailMemory {
  private pending=new Map<string,Promise<Buffer<ArrayBuffer>>>();private active=0;private waiting:Array<()=>void>=[];
  constructor(private budget=32*1024*1024){}
  get byteLength(){return this.used;}
+ clear(){this.entries.clear();this.used=0;this.pending.clear();}
  async read(file:string):Promise<Buffer<ArrayBuffer>>{
   const pending=this.pending.get(file);if(pending)return pending;
   const work=this.load(file);this.pending.set(file,work);

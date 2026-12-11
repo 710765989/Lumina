@@ -4,7 +4,11 @@ import { spawn } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as fs from 'node:fs/promises';
+import {EventEmitter} from 'node:events';
+vi.mock('node:fs/promises',async original=>{const actual=await original<typeof import('node:fs/promises')>();return {...actual,readdir:vi.fn(actual.readdir)};});
+vi.mock('node:child_process',async original=>{const actual=await original<typeof import('node:child_process')>();return {...actual,spawn:vi.fn(actual.spawn)};});
 import ffmpegPath from 'ffmpeg-static';
 import { generatePhotoThumbnail, generateVideoThumbnail, generateMediaThumbnail, getCachedThumbnail, thumbnailCachePath } from './thumbnail.js';
 
@@ -13,11 +17,30 @@ let tempRoot: string | undefined;
 sharp.cache(false);
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   if (tempRoot) await rm(tempRoot, { recursive: true, force: true });
   tempRoot = undefined;
 });
 
 describe('photo thumbnails', () => {
+  it('reads an existing unverified thumbnail without listing or cleaning the cache directory',async()=>{
+    tempRoot=await mkdtemp(path.join(os.tmpdir(),'lumina-cache-fast-read-'));
+    const record={id:'existing',kind:'photo' as const,absolutePath:path.join(tempRoot,'missing-original.jpg'),sizeBytes:0,modifiedAtMs:1,fingerprint:'existing'};
+    const file=thumbnailCachePath(tempRoot,record);await sharp({create:{width:80,height:60,channels:3,background:'blue'}}).jpeg().toFile(file);
+    const listing=vi.mocked(fs.readdir).mockClear(),pruned=vi.fn();const result=await getCachedThumbnail(record,tempRoot,{onPruned:pruned});
+    expect(result).toMatchObject({cachePath:file,width:80,height:60});expect(listing).not.toHaveBeenCalled();expect(pruned).not.toHaveBeenCalled();
+  });
+  it('serves disk cache while all three video generation slots are occupied',async()=>{
+    tempRoot=await mkdtemp(path.join(os.tmpdir(),'lumina-cache-independent-'));
+    const record={id:'cached-independent',kind:'photo' as const,absolutePath:path.join(tempRoot,'missing.jpg'),sizeBytes:0,modifiedAtMs:1,fingerprint:'cached'};
+    const file=thumbnailCachePath(tempRoot,record);await sharp({create:{width:80,height:60,channels:3,background:'blue'}}).jpeg().toFile(file);
+    const children:EventEmitter[]=[];for(let i=0;i<3;i++)vi.mocked(spawn).mockImplementationOnce((()=>{const child=Object.assign(new EventEmitter(),{stderr:new EventEmitter(),kill:()=>true});children.push(child);return child;}) as any);
+    const jobs=Array.from({length:3},(_,i)=>generateMediaThumbnail({...record,id:'blocked-'+i,kind:'video'},tempRoot!));const settled=Promise.allSettled(jobs);
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    try{const began=Date.now();while(children.length<3){if(Date.now()-began>3000)throw Error('video workers did not start');await new Promise(resolve=>setTimeout(resolve,5));}
+      const result=await Promise.race([getCachedThumbnail(record,tempRoot),new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(Error('cache waited for video generation')),1500);})]);expect(result?.cachePath).toBe(file);
+    }finally{clearTimeout(timer);for(const child of children)child.emit('close',1);await settled;}
+  });
   it('rejects a truncated cached JPEG and rebuilds a decodable thumbnail', async () => {
     tempRoot = await mkdtemp(path.join(os.tmpdir(), 'lumina-damaged-cache-'));
     const source = path.join(tempRoot, 'source.jpg');

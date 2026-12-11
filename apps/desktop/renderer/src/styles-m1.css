@@ -194,3 +194,9 @@ body { min-width: 1120px; min-height: 720px; }
 .tag-management-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 16px; border: 1px solid #e1e7f0; border-radius: 10px; background: #fff; }
 .tag-browse { min-width: 0; flex: 1; overflow: hidden; padding: 10px 0; border: 0; color: #3972c7; background: transparent; font-size: 14px; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
 .tag-browse:hover { color: #1b5fd0; }
+
+/* Stable media-tag paths can be longer than a leaf name. */
+.dialog-tag { max-width:100%; min-width:0; }
+.dialog-tag-name { min-width:0; overflow-wrap:anywhere; }
+.dialog-tag > button,.dialog-tag > small { flex-shrink:0; }
+

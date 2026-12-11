@@ -45,6 +45,9 @@ it('a later unhide cancels the paused hide record and restores only the ten attr
   await service.handle({type:'jobs.control',id:old.id,action:'pause'});await until(()=>!service.organization.jobs.isActive(old.id));expect(db.prepare('SELECT processed,total FROM tasks WHERE id=?').get(old.id)).toEqual({processed:10,total:100});
   helper.request.mockImplementation(async(file:string,hidden?:boolean)=>{const before=attributes.get(file)??0;if(hidden!==undefined){restores.push(file);attributes.set(file,hidden?2:0);}return before;});
   db.transaction(()=>db.prepare('DELETE FROM hidden_media').run())();await service.handle({type:'organization.settings'});
+  // Read-only settings no longer block on unrelated attribute I/O. The scheduler
+  // still supersedes the paused batch on its next background turn.
+  await until(()=>(db.prepare('SELECT status FROM tasks WHERE id=?').get(old.id) as {status:string}).status==='cancelled');
   expect(db.prepare('SELECT status,processed,total FROM tasks WHERE id=?').get(old.id)).toEqual({status:'cancelled',processed:10,total:100});
   const next=db.prepare("SELECT id,total FROM tasks WHERE kind='visibility' AND id<>?").get(old.id) as {id:string;total:number};expect(next.total).toBe(10);
   await until(()=>!service.organization.jobs.isActive(next.id));expect(restores).toHaveLength(10);expect([...attributes.values()].every(value=>value===0)).toBe(true);

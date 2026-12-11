@@ -1,0 +1,8 @@
+import {z} from 'zod';
+export const user4DiagnosticCommands=['health','roots.list','media.list','media.search','media.stats','media.filteredStats','media.timeline','media.formats','media.cardTags','media.thumbnail','media.previewPath','media.filePath','media.livePhoto','media.animation','albums.list','albums.media','albums.cover','albums.defaultCover','albums.filteredStats','tags.list','tags.media','tags.filteredStats','tags.recent','tags.searchPreferences','media.tags','media.details','media.playlist','media.playbackItems','tasks.list','tasks.activity','tasks.page','security.logout','security.status'] as const;
+export const user4DiagnosticPhases=['command','authorize','scoped-read','album-directory-filter','album-visibility-filter','trusted-read','acl-denied','acl-export','visible-media','album-catalog','album-cover','album-summary','thumbnail-cache','thumbnail-generate','main-response','protocol-read'] as const;
+export const user4DiagnosticEventSchema=z.object({
+ account:z.literal('user4'),trace:z.string().uuid(),command:z.enum(user4DiagnosticCommands),phase:z.enum(user4DiagnosticPhases),state:z.enum(['start','done','error','waiting']),elapsedMs:z.number().finite().nonnegative().max(86400000),error:z.enum(['permission-denied','session-changed','sql-missing-table','sql-missing-function','sql-recursion','sql-ambiguous','database-locked','database-closed','read-only','file-missing','decode-failed','other']).optional(),count:z.number().int().nonnegative().max(100000000).optional(),covers:z.number().int().nonnegative().max(100000000).optional(),cached:z.boolean().optional(),
+}).strict();
+export type User4DiagnosticEvent=z.infer<typeof user4DiagnosticEventSchema>;
+export type User4DiagnosticPhase=User4DiagnosticEvent['phase'];

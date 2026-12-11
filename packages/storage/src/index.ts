@@ -1,10 +1,18 @@
+import {migrateLegacyTagPaths} from './legacy-tag-paths.js';
+import {initializeTagPaths} from './tag-paths.js';
+import {initializeDirectoryVisibility} from './directory-visibility.js';
+import {initializeQueryRevision} from './query-revision.js';
+import {registerMediaFunctions} from './sqlite-media-functions.js';
+import {initializeAlbumPrivacy} from './album-privacy.js';
 import Database from 'better-sqlite3';
 import path from 'node:path';
 import { matchesSearch } from '@lumina/contracts';
 import {initializeVisibility} from './visibility.js';
 import {migrateDirectoryTagTypes} from './directory-tag-migration.js';
+import {initializeM3Security} from './m3-security.js';
+import {initializeSecurity} from './security.js';
 
-export const schemaVersion = 12;
+export const schemaVersion = 23;
 
 const schema = `
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -19,9 +27,23 @@ CREATE TABLE IF NOT EXISTS media (
   modified_at_ms INTEGER NOT NULL,
   captured_at_ms INTEGER,
   fingerprint TEXT NOT NULL,
+  file_name TEXT NOT NULL DEFAULT '',
+  -- Normalized directory + filename stem used by the Live Photo filter.
+  live_pair_key TEXT GENERATED ALWAYS AS (
+    lower(replace(substr(absolute_path, 1, length(absolute_path) - length(file_name)), char(92), char(47)))
+      || char(0) || lumina_stem(file_name)
+  ) VIRTUAL,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+-- A deliberate "remove from library" survives rescans. The original file is
+-- untouched; manually adding the directory clears this record.
+CREATE TABLE IF NOT EXISTS media_exclusions (
+  absolute_path TEXT PRIMARY KEY,
+  fingerprint TEXT NOT NULL DEFAULT '',
+  removed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_media_exclusions_path ON media_exclusions(absolute_path COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS idx_media_added ON media(created_at DESC, id ASC);
 CREATE INDEX IF NOT EXISTS idx_media_size ON media(size_bytes DESC, id ASC);
 CREATE INDEX IF NOT EXISTS idx_media_name ON media(absolute_path COLLATE NOCASE, id ASC);
@@ -93,8 +115,10 @@ export type LuminaDatabase = Database.Database;
 
 export function openDatabase(filename: string): LuminaDatabase {
   const db = new Database(filename);
+  try {
   db.function('lumina_matches',{deterministic:true},(text,query)=>matchesSearch(String(text??''),String(query??''))?1:0);
   db.function('lumina_matches_locale',(text,query,language)=>matchesSearch(String(text??''),String(query??''),language==='en'?'en':language==='ja'?'ja':'zh-CN')?1:0);
+  registerMediaFunctions(db);
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
   db.exec(schema);
@@ -121,13 +145,27 @@ export function openDatabase(filename: string): LuminaDatabase {
     db.exec("ALTER TABLE media ADD COLUMN file_name TEXT NOT NULL DEFAULT ''");
     db.transaction(() => { const update = db.prepare('UPDATE media SET file_name=? WHERE id=?'); for (const row of db.prepare('SELECT id,absolute_path FROM media').all() as { id: string; absolute_path: string }[]) update.run(path.win32.basename(row.absolute_path.replaceAll('/', '\\')),row.id); })();
   }
+  // table_xinfo includes generated columns while table_info does not.
+  const mediaColumnsExtended = db.prepare('PRAGMA table_xinfo(media)').all() as Array<{ name: string }>;
+  if (!mediaColumnsExtended.some((column) => column.name === 'live_pair_key')) {
+    db.exec(`ALTER TABLE media ADD COLUMN live_pair_key TEXT GENERATED ALWAYS AS (
+      lower(replace(substr(absolute_path, 1, length(absolute_path) - length(file_name)), char(92), char(47)))
+        || char(0) || lumina_stem(file_name)
+    ) VIRTUAL`);
+  }
   db.exec('CREATE INDEX IF NOT EXISTS idx_media_modified ON media(modified_at_ms DESC, id ASC)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_media_captured ON media(captured_at_ms DESC, modified_at_ms DESC, id ASC)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_media_effective_capture ON media(COALESCE(captured_at_ms,modified_at_ms) DESC,id)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_media_tags_tag ON media_tags(tag_id,media_id)');
   db.exec("CREATE INDEX IF NOT EXISTS idx_media_file_name ON media(COALESCE(NULLIF(file_name,''),absolute_path) COLLATE NOCASE,id)");
+  db.exec('CREATE INDEX IF NOT EXISTS idx_media_live_pair ON media(live_pair_key,kind)');
   const taskColumns = db.prepare('PRAGMA table_info(tasks)').all() as Array<{ name: string }>;
   if (!taskColumns.some((column) => column.name === 'payload_json')) db.exec('ALTER TABLE tasks ADD COLUMN payload_json TEXT');
+  if (!taskColumns.some((column) => column.name === 'completed_at')) db.exec('ALTER TABLE tasks ADD COLUMN completed_at TEXT');
+  // Old records deliberately keep NULL: updated_at is not proof of completion.
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_tasks_completed ON tasks(completed_at,status);
+    CREATE TRIGGER IF NOT EXISTS task_completed_insert AFTER INSERT ON tasks WHEN NEW.status IN('completed','cancelled','failed') AND NEW.completed_at IS NULL BEGIN UPDATE tasks SET completed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=NEW.id;END;
+    CREATE TRIGGER IF NOT EXISTS task_completed_update AFTER UPDATE OF status ON tasks WHEN OLD.status<>NEW.status BEGIN UPDATE tasks SET completed_at=CASE WHEN NEW.status IN('completed','cancelled','failed') THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') ELSE NULL END WHERE id=NEW.id;END;`);
   db.exec(`
     CREATE TABLE IF NOT EXISTS smart_albums (
       album_id TEXT PRIMARY KEY REFERENCES albums(id) ON DELETE CASCADE,
@@ -150,6 +188,12 @@ export function openDatabase(filename: string): LuminaDatabase {
       missing INTEGER NOT NULL DEFAULT 0, file_identity TEXT
     );
     CREATE INDEX IF NOT EXISTS idx_media_content_hash ON media_details(content_hash);
+    CREATE TABLE IF NOT EXISTS live_photo_cache (
+      media_id TEXT PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
+      fingerprint TEXT NOT NULL,
+      companion_id TEXT REFERENCES media(id) ON DELETE CASCADE,
+      companion_fingerprint TEXT
+    );
     CREATE TABLE IF NOT EXISTS similarity_features (
       media_id TEXT PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
       fingerprint TEXT NOT NULL,algorithm TEXT NOT NULL,hash TEXT NOT NULL,gradient TEXT NOT NULL,
@@ -187,6 +231,7 @@ export function openDatabase(filename: string): LuminaDatabase {
       PRIMARY KEY(media_id,tag_id), FOREIGN KEY(media_id,tag_id) REFERENCES media_tags(media_id,tag_id) ON DELETE CASCADE
     );
   `);
+  db.exec('CREATE INDEX IF NOT EXISTS idx_live_photo_companion ON live_photo_cache(companion_id)');
   const jobColumns = db.prepare('PRAGMA table_info(job_items)').all() as { name: string }[];
   if (!jobColumns.some((column) => column.name === 'file_path')) db.exec("ALTER TABLE job_items ADD COLUMN file_path TEXT NOT NULL DEFAULT ''");
   if (!jobColumns.some((column) => column.name === 'ordinal')) db.exec('ALTER TABLE job_items ADD COLUMN ordinal INTEGER NOT NULL DEFAULT 0');
@@ -214,12 +259,20 @@ export function openDatabase(filename: string): LuminaDatabase {
   db.exec(`CREATE INDEX IF NOT EXISTS idx_albums_parent ON albums(parent_id);CREATE TABLE IF NOT EXISTS album_removal_undo(id TEXT PRIMARY KEY,album_id TEXT NOT NULL REFERENCES albums(id) ON DELETE CASCADE,detail_json TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);`);
   db.exec('CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_job_items_queue ON job_items(task_id,status,ordinal)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_media_details_identity ON media_details(file_identity)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_directory_album_media_media ON directory_album_media(media_id,album_id)');
+  // FK cleanup must look up references by media id, not rescan every album.
+  db.exec('CREATE INDEX IF NOT EXISTS idx_album_media_media ON album_media(media_id,album_id);CREATE INDEX IF NOT EXISTS idx_albums_manual_cover ON albums(manual_cover_media_id)');
   db.prepare("UPDATE tasks SET status='paused', updated_at=CURRENT_TIMESTAMP WHERE status IN ('running','queued')").run();
+  initializeTagPaths(db);
   initializeVisibility(db);
+  db.exec('CREATE TABLE IF NOT EXISTS tag_catalog_hidden(tag_id TEXT PRIMARY KEY REFERENCES tags(id) ON DELETE CASCADE)');
+  db.exec('CREATE TABLE IF NOT EXISTS hidden_directories(root_id TEXT PRIMARY KEY REFERENCES library_roots(id) ON DELETE CASCADE)');
+  initializeDirectoryVisibility(db);initializeSecurity(db);initializeM3Security(db);initializeAlbumPrivacy(db);initializeQueryRevision(db);
   if((previousVersion??0)<11)migrateDirectoryTagTypes(db);
-  db.prepare('INSERT OR IGNORE INTO schema_migrations(version) VALUES (?)').run(schemaVersion);
+  db.transaction(()=>{if(previousVersion!==null&&previousVersion<23)migrateLegacyTagPaths(db);db.prepare('INSERT OR IGNORE INTO schema_migrations(version) VALUES (?)').run(schemaVersion);})();
   return db;
+  } catch (error) { db.close(); throw error; }
 }
 
 export function closeDatabase(db: LuminaDatabase): void {
@@ -227,6 +280,7 @@ export function closeDatabase(db: LuminaDatabase): void {
 }
 
 export * from './repository.js';
+export {deleteMediaSearchIndex} from './media-search-index.js';
 export * from './tasks.js';
 export * from './organization.js';
 export * from './tag-hierarchy.js';
@@ -235,3 +289,18 @@ export * from './directory-rules.js';
 export * from './album-management.js';
 export {mediaOrder,mediaSortValue} from './media-sort.js';
 export * from './visibility.js';
+export * from './backup.js';
+
+export * from './m3-security.js';
+
+export * from './album-privacy.js';
+
+export * from './query-revision.js';
+
+export * from './directory-visibility.js';
+
+export * from './account-album-policy.js';
+
+export * from './tag-paths.js';
+
+export * from './legacy-tag-paths.js';

@@ -1,101 +1,94 @@
 # Lumina
 
-**Find, organize and use the photos, videos and reference images scattered across your folders.**
+**Keep your folders. Find your photos. Browse them on your phone.**
 
 [简体中文](README.md) · [English](README.en.md) · [日本語](README.ja.md)
 
-<img src="apps/desktop/renderer/public/lumina-album-icon-256.png" width="80" alt="Lumina photo album icon">
+<img src="apps/desktop/renderer/public/lumina-album-icon-256.png" width="80" alt="Lumina album icon">
 
-Lumina is a **local photo and video organizer for Windows**. Add your existing folders to browse everything in one place, combine search filters, add tags, build albums and compare duplicate or similar photos. No account is required, and everyday organizing works offline.
+Lumina is a local photo and video manager for Windows. Add existing folders to browse, search, tag and organize their contents without moving the originals. No cloud account is required. Optional local accounts, an encrypted vault and phone viewing on your local network are included.
 
-**Version 1.0.1 · Windows 10 / 11 x64 · Chinese, English and Japanese**
+**2.0.0 · Windows 10 / 11 x64 · Chinese, English and Japanese**
 
-[Download the installer or ZIP](https://github.com/710765989/Lumina/releases/tag/v1.0.1) · [Detailed guide, in Chinese](docs/user-guide.md) · [Report an issue](https://github.com/710765989/Lumina/issues)
+[Download](https://github.com/710765989/Lumina/releases/tag/v2.0.0) · [User guide (Chinese)](docs/user-guide.md) · [Report an issue](https://github.com/710765989/Lumina/issues)
 
-## What makes it useful?
+## Why use it?
 
-**Keep your folders. Add another way to find things.** You do not have to move your collection into a special library. Lumina records file locations and creates viewing caches; originals stay in the folders you select. Browse several folders together, or jump to a particular month on the timeline.
-
-**Put one image in several categories without copying it.** A beach photo can belong to “Travel,” “Landscape” and “Wallpapers.” Assign several tags or add it to several albums: they still refer to the same file. Tags support up to five levels and multiple parents, so a growing reference collection does not need a growing pile of copies.
-
-**Let rules handle recurring organization.** Create a smart album that includes “Travel” and “Landscape.” Other photos appear there when they receive matching tags. Directory tags can also apply to a folder and its subfolders, including newly discovered files.
-
-**Compare before cleaning up, then take your picks elsewhere.** Exact duplicates and visually similar photos have separate results. Compare side by side, choose what to keep and review file counts and sizes before deleting. Drag selected files into apps that accept file drops instead of locating them again in File Explorer.
-
-## When would I use it?
-
-| Your situation | A useful workflow |
+| Your problem | How Lumina helps |
 | --- | --- |
-| Photos are spread across years, devices and backup folders | Add the folders and browse them together by date |
-| An image is both a portrait and a composition reference | Give it several tags while keeping one original |
-| You repeatedly look for the same category | Create a smart album that collects matching tags |
-| Exports, backups and similar shots are mixed together | Detect, compare and select files before deleting |
-| You need a found image in another app | Drag it out, or reveal it in File Explorer |
-| You prefer to keep a private collection on your computer | Build the index and caches locally, without a cloud account |
+| Photos are scattered across folders and drives | Browse them together by time, tags, names and formats while keeping originals in place |
+| One image fits several categories | Use multiple tags or album references without duplicating the original file |
+| You repeatedly collect the same kinds of images | Smart albums follow tag rules; directory rules can classify newly added files |
+| You want to clean up copies | Compare exact duplicates and visually similar images before deciding what to remove |
+| People share your PC | Enable local accounts with album access and separate permissions for hidden content |
+| Hiding sensitive media is insufficient | Encrypt originals and previews in a vault stored in a location you choose |
+| You want to view PC photos on a phone | Enable LAN viewing and sign in or pair; the phone reuses PC media caches |
 
-## See it in use
+Everyday organization works offline. Phone viewing requires the PC to remain running and reachable. Lumina shows its Windows tray icon from startup: right-click to quit directly, or keep LAN access and tasks running while the window is hidden.
 
-**Resize and switch views.** Choose the default grid, timeline, waterfall or list view. Adjust thumbnails with the slider or `Ctrl` + mouse wheel. Animations can be disabled in settings.
+## See it in action
 
-![Resizing thumbnails and switching gallery views](docs/images/gallery-browsing.gif)
+Four views, a timeline, thumbnail zoom and optional rearrangement animation:
 
-**Narrow a search one condition at a time.** Start with a tag, then add a filename or format condition. Exclude tags or find untagged files. Chinese supports pinyin, Japanese supports kana and romaji, and English matches names and aliases directly.
+![Browsing and changing thumbnail size](docs/images/gallery-browsing.gif)
 
-![Combining tag and filename filters](docs/images/tag-search.gif)
+Hierarchical tags and combined search conditions help narrow a large collection. Chinese supports pinyin; Japanese supports kana and romaji; English matches names and aliases. The Japanese dictionary generates readings, not translations.
 
-The recordings show the Chinese interface with an isolated example collection. The compressed GIFs are not a benchmark of the app's frame rate or performance on every device.
+![Searching with tags and filenames](docs/images/tag-search.gif)
 
-## Get started in five minutes
+These compressed demos use an isolated sample library and do not represent performance on every device.
 
-1. **Add a folder:** open General settings, find the directory section and select an existing photo or video folder.
-2. **Choose the cache location:** confirm it before the first scan. An SSD with enough free space is an option.
-3. **Browse:** try the timeline, search and right-click menu in Library.
-4. **Organize a few files:** add tags, then create an ordinary or smart album.
-5. **Check progress:** use the task button at the top right or task status in settings for large operations.
+## Get started
 
-**Adding a folder mainly builds an index. Importing copies files to a destination you confirm.** Import supports file drops, paste and batches of folders, with a prompt for filename conflicts.
+1. Install Lumina, or fully extract the portable ZIP and run `Lumina.exe`.
+2. In General → Directory settings, add a media folder and confirm the cache location before the first scan.
+3. Try search, tags and albums. Adding a folder indexes existing files; importing copies files to the destination you confirm.
+4. For a phone, enable LAN viewing in General, select a network address and access scope, then open the displayed address on the same Wi-Fi.
+5. Prefer HTTPS. The phone's More page provides a certificate download and trust instructions. iOS also requires enabling full trust. Home-screen installation depends on the browser and OS.
 
-## Which download do I need?
+The phone viewer supports photos, videos, common Live Photos, four views, original-image zoom, rotation, fullscreen and a filmstrip. Remembered sign-in and automatic login require trusted HTTPS; sign out or forget the account on shared devices. **Phone access is currently view-only: upload, editing, deletion, download and anonymous sharing are not available.**
 
-Choose an asset on the [1.0.1 release page](https://github.com/710765989/Lumina/releases/tag/v1.0.1):
+## What is new in 2.0?
 
-| File | Purpose | How to use it |
-| --- | --- | --- |
-| `Lumina-1.0.1-Setup-x64.exe` | Windows installer | Follow the wizard, then open the desktop or Start menu shortcut |
-| `Lumina-1.0.1-win-x64.zip` | Run without installing | Extract the entire ZIP and run `Lumina.exe` |
-| `Lumina-1.0.1-source.zip` | Read or build the code | Source files; not a runnable app |
-| `SHA256SUMS.txt` | Verify downloads | Compare the file's SHA-256 hash |
+- Optional local login, display names, granular permissions and album access.
+- An encrypted vault, separate recovery codes, account rescue, audit records, organization backups and task archives.
+- LAN phone viewing, HTTPS setup, remembered phone login and background tray operation.
+- Common Apple/Android Live Photos, tag paths, batch tasks and cache improvements.
+- PC playback choices for unsupported videos: the default player, a generated compatible video, or another player you select. Selected detail text takes priority when copying.
 
-You do not need Node.js, Python or a separate FFmpeg installation to use the app. Choose a language during installation or change it later in General settings. English and Japanese shortcuts are named **Lumina**; Chinese shortcuts are named **光匣 Lumina**.
+Historical local `3.x` builds used development numbering. **2.0.0** is the next public release after 1.0.1, with those improvements included. M3/M4 are milestones, not app version numbers. See [release notes (Chinese)](docs/release-2.0.0.md).
 
-Downloads are not code-signed, so Windows may show an unknown publisher warning. Check the source and use `Get-FileHash .\Lumina-1.0.1-Setup-x64.exe -Algorithm SHA256` in PowerShell to verify the file.
+## Downloads
 
-## A few things to know about your files
+From the [2.0.0 release](https://github.com/710765989/Lumina/releases/tag/v2.0.0):
 
-- **Originals, organization data and caches are different.** Originals stay in your media folders. Tags, albums and the index live in a local database. Thumbnails and compatibility previews are caches. Caches can be rebuilt; back up the organization database.
-- **Local organization is not a backup.** Lumina does not automatically back up originals or delete duplicates when you add a folder.
-- **Hidden does not mean encrypted.** In-app hiding and the optional Windows Hidden attribute control visibility, not password access.
-- **You decide which similar photos to delete.** Removing an item from an ordinary album changes membership; deleting media starts a file operation. Permanent deletion cannot be undone.
-- **An extension does not guarantee playback.** Some HEIF files, AVI videos or unusual codecs may be unsupported or need a slow compatibility preview. An external viewer or player may help. WebM is treated as video.
-
-Check General → Cache settings for actual database and cache paths. The ZIP edition also uses the Windows user's application data directory. **Copying the program folder does not migrate all your organization data.** Close the app and back up originals and user data before upgrading. Uninstalling keeps the user database by default; external caches remain, while caches inside the installation folder may be removed with that folder. [More details, in Chinese](docs/user-guide.md)
-
-Lumina focuses on local browsing and organization. It does not provide professional photo editing, cloud backup, team collaboration, encrypted vaults, face recognition or image-content search. The Japanese dictionary supplies readings, **not translations**. Performance depends on storage, codecs, collection size and playback settings. Continuing compatibility and large-collection testing is documented in the [acceptance records, in Chinese](docs/m2-acceptance.md).
-
-## Handy controls
-
-| Action | Result |
+| File | Purpose |
 | --- | --- |
-| Click / double-click | Select / open media |
-| `Ctrl`, `Shift` + click or arrow keys | Toggle or extend selection |
-| Drag across empty space | Draw a selection box |
-| `Ctrl` + mouse wheel | Resize thumbnails |
-| `F5` / mouse side buttons | Refresh / navigate back and forward |
-| `Enter` / `Esc` in the viewer | Toggle fullscreen / close the current viewing layer |
+| `Lumina-2.0.0-Setup-x64.exe` | Windows installer with location and language selection |
+| `Lumina-2.0.0-win-x64.zip` | Portable runtime; extract everything and run `Lumina.exe` |
+| `Lumina-2.0.0-source.zip` | Sanitized source for reading and building, not a runnable app |
+| `SHA256SUMS.txt` | SHA-256 checksums |
 
-## Read the code or build it yourself
+Users do not need to install Node.js, Python or FFmpeg. English/Japanese shortcuts are named “Lumina”; the Chinese shortcut is “光匣 Lumina”. The installer is unsigned, so Windows may show an unknown publisher. Check the source and checksum:
 
-Use Windows x64, Node.js 22.13 or newer, and pnpm 11.25.0. Python and Visual Studio C++ Build Tools are also needed if native dependencies lack compatible prebuilt binaries.
+```powershell
+Get-FileHash .\Lumina-2.0.0-Setup-x64.exe -Algorithm SHA256
+```
+
+## Your files and security
+
+- Originals, the organization database and disposable media caches are different. Do not delete `lumina.db` or active `-wal/-shm` files as cache.
+- Hiding is not encryption. The vault encrypts originals and previews; ordinary caches are not encrypted. Corresponding plaintext media caches are cleared when media enters the vault. Encryption does not secure an already compromised, logged-in PC.
+- Account rescue and vault recovery use separate codes. An account rescue code alone cannot decrypt the vault. There is no default bypass password; losing both credentials and recovery material may mean losing access.
+- Organization backups exclude original media and vault ciphertext. Back those up separately. Copying the program folder does not migrate your data.
+- This release uses schema23 and creates a database copy before upgrading older schemas. Back up first; never open the upgraded database with an older app or run two versions against it.
+- Codec and manufacturer support varies. Some HEIF, RAW, videos and Live Photos may not decode. Use an external player or compatible video where available. LAN access is designed for a trusted network, not a hardened public internet deployment.
+
+Cache and vault locations can be changed; migration of the entire user-data directory is still planned. Uninstall keeps the user database by default; external caches remain, while caches inside the installation directory may be removed with it. Check the actual paths and [guide](docs/user-guide.md).
+
+## Build and roadmap
+
+Windows x64, Node.js 22.13+ and pnpm 11.25.0 are required. Native dependencies may require Python and Visual Studio C++ Build Tools.
 
 ```powershell
 corepack enable
@@ -106,10 +99,10 @@ pnpm test
 pnpm --filter @lumina/desktop dev
 ```
 
-Build a ZIP with `pnpm --filter @lumina/desktop package:zip`, or use `package:installer` for the installer. Output goes to `apps/desktop/release/`. The first build downloads dependencies; everyday app use can be offline. The repository and source ZIP exclude personal media, databases, caches, logs and credentials.
+Use `pnpm --filter @lumina/desktop package:zip` or `package:installer`; output is under `apps/desktop/release/`. Building downloads dependencies. Published source excludes personal libraries, databases, caches, logs and credentials. No project-wide source license has been selected; source visibility is not an open-source license grant. See [third-party notices](THIRD_PARTY_NOTICES.md).
 
-A project-level source license has not been selected. Being able to view the code does not by itself grant an open-source license. Third-party components retain their licenses and attribution; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+The M3 functional scope is complete; M4 provides LAN viewing. Phone writing/sharing, full data migration, a theme library, cloud sync and AI remain planned. Physical-device matrices, long runs with 100,000 real files, cross-machine recovery and external security review are still pending; a stable version number does not claim these are complete.
 
-[Architecture](docs/architecture.md) · [Development status](docs/development-status.md) · [Roadmap](docs/光匣Lumina-版本开发计划与待办清单.md) — these detailed documents are currently in Chinese.
+[Development status](docs/development-status.md) · [Roadmap](docs/光匣Lumina-版本开发计划与待办清单.md) · [Architecture](docs/architecture.md)
 
-When reporting a problem, include the app version, Windows version and steps to reproduce it. Remove private paths, filenames and location data from logs or screenshots. Do not upload your real library or database.
+When reporting an issue, include the version, OS and steps. Remove private paths, names, location data and credentials. Do not upload your real database or library.

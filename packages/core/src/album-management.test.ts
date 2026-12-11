@@ -53,9 +53,36 @@ it('deletes only the actual album subtree, preserving independent albums, tags, 
  expect(db.prepare('SELECT * FROM media ORDER BY id').all()).toEqual(before);expect(await command({type:'media.tags',id:'photo0'})).toEqual(tagsBefore);expect(db.pragma('foreign_key_check')).toEqual([]);
  expect(await command({type:'albums.delete',id:folder.id})).toMatchObject({deletedIds:[]});
 });
+
+it('can delete the media in an album through a software-trash job when explicitly requested',async()=>{
+ const album=await command({type:'albums.edit',name:'连同媒体删除'});await command({type:'albums.addMedia',id:album.id,mediaIds:['photo0','photo1']});
+ const plan=await command({type:'albums.deletePreview',id:album.id,deleteMedia:true});
+ const result=await command({type:'albums.delete',id:album.id,deleteMedia:true,revision:plan.revision});
+ expect(result.deletedIds).toEqual([album.id]);expect(result.mediaIds.sort()).toEqual(['photo0','photo1']);expect(result.jobId).toBeTruthy();
+ const task=await command({type:'jobs.result',id:result.jobId});expect(task.kind).toBe('delete');expect(task.total).toBe(2);
+ for(let attempt=0;attempt<100&&!(!(await command({type:'jobs.result',id:result.jobId})).active);attempt++)await new Promise(resolve=>setTimeout(resolve,5));
+});
+it('limits active background jobs to three queued tasks',async()=>{
+ for(let index=0;index<3;index++)db.prepare("INSERT INTO tasks(id,kind,status,total,payload_json) VALUES(?,'tags','queued',0,'{}')").run(`queue-${index}`);
+ await expect(command({type:'jobs.start',kind:'tags',mediaIds:['photo0'],tagName:'队列限制'})).rejects.toThrow('后台任务队列已满');
+});
 it('rejects a stale deletion scope and preserves a child moved out before a fresh confirmation',async()=>{
  const parent=await command({type:'albums.edit',name:'父'}),child=await command({type:'albums.edit',name:'子',parentId:parent.id}),plan=await command({type:'albums.deletePreview',id:parent.id});
  await command({type:'albums.edit',id:child.id,name:'子',parentId:null});await expect(command({type:'albums.delete',id:parent.id,revision:plan.revision})).rejects.toThrow('相册层级已变化');expect(await command({type:'albums.list'})).toHaveLength(2);
  const refreshed=await command({type:'albums.deletePreview',id:parent.id});expect(refreshed.total).toBe(1);await command({type:'albums.delete',id:parent.id,revision:refreshed.revision});expect((await command({type:'albums.list'})).map((row:any)=>row.id)).toEqual([child.id]);
  const parent2=await command({type:'albums.folder',name:'新父'}),old=await command({type:'albums.deletePreview',id:parent2.id});await command({type:'albums.edit',name:'后来添加的子相册',parentId:parent2.id});await expect(command({type:'albums.delete',id:parent2.id,revision:old.revision})).rejects.toThrow('相册层级已变化');expect(await command({type:'albums.list'})).toHaveLength(3);
+});
+
+
+it('includes hidden indexed live-photo companions once and rejects a full queue without deleting the album',async()=>{
+ const album=await command({type:'albums.edit',name:'实况删除'});await command({type:'albums.addMedia',id:album.id,mediaIds:['photo0']});
+ db.prepare("UPDATE media SET file_name='0.jpg' WHERE id='photo0'").run();db.prepare("INSERT INTO media(id,absolute_path,file_name,kind,size_bytes,modified_at_ms,fingerprint) VALUES('companion','F:/isolated-album-qa/0.mov','0.mov','video',50,1,'movie0')").run();db.prepare("INSERT INTO media_details(media_id,metadata_json) VALUES('companion',?)").run(JSON.stringify({duration:3}));
+ db.prepare("INSERT INTO hidden_media(media_id) VALUES('photo0')").run();
+ // Matching filenames/duration alone do not establish a Live Photo pair.
+ expect((await command({type:'albums.deletePreview',id:album.id,deleteMedia:true})).mediaCount).toBe(1);
+ db.prepare("INSERT INTO live_photo_cache(media_id,fingerprint,companion_id,companion_fingerprint) VALUES('photo0','v2:photo0','companion','movie0')").run();
+ const plan=await command({type:'albums.deletePreview',id:album.id,deleteMedia:true});expect(plan.mediaCount).toBe(2);
+ for(let i=0;i<3;i++)db.prepare("INSERT INTO tasks(id,kind,status,payload_json) VALUES(?,'tags','queued','{}')").run('blocked-'+i);
+ await expect(command({type:'albums.delete',id:album.id,deleteMedia:true,revision:plan.revision})).rejects.toThrow('后台任务队列已满');
+ expect(db.prepare('SELECT 1 FROM albums WHERE id=?').get(album.id)).toBeTruthy();expect(db.prepare('SELECT COUNT(*) AS n FROM tasks').get()).toEqual({n:3});expect(db.prepare('SELECT COUNT(*) AS n FROM media').get()).toEqual({n:4});
 });

@@ -1,0 +1,40 @@
+import {createRequire} from 'node:module';
+import {mkdir,writeFile,readFile} from 'node:fs/promises';
+import {spawn} from 'node:child_process';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import {launchIsolated} from './electron-test-harness.mjs';
+const require=createRequire(import.meta.url),sharp=require('../apps/desktop/node_modules/sharp'),ffmpeg=require('../packages/core/node_modules/ffmpeg-static');
+const {desktop,page,qaRoot,command,errors}=await launchIsolated(process.argv[2],'m3-live-photos'),checks=[],pass=name=>{checks.push(name);console.log('PASS '+name);};
+const timer=setTimeout(()=>void desktop.close(),150000);page.setDefaultTimeout(18000);
+try{
+ assert.equal(await desktop.evaluate(({app})=>app.getVersion()),'3.2.16');
+ await command({type:'organization.configure',...await command({type:'organization.settings'}),watch:false});
+ const root=path.join(qaRoot,'photos');await mkdir(root);const photo=await sharp({create:{width:320,height:240,channels:3,background:'#578cae'}}).jpeg().toBuffer(),movie=path.join(root,'Apple.mov');
+ await new Promise((resolve,reject)=>{const child=spawn(ffmpeg,['-hide_banner','-loglevel','error','-f','lavfi','-i','testsrc=size=96x64:rate=12:duration=1.5','-c:v','libx264','-pix_fmt','yuv420p','-movflags','+faststart',movie],{windowsHide:true});child.on('error',reject);child.on('close',code=>code===0?resolve():reject(Error('fixture encoder '+code)));});
+ const bytes=await readFile(movie),android=Buffer.concat([photo,Buffer.from(`<x:xmpmeta GCamera:MicroVideoOffset="${bytes.length}"/>`),bytes]);
+ await writeFile(path.join(root,'Apple.jpg'),photo);await writeFile(path.join(root,'Android.jpg'),android);await writeFile(path.join(root,'Ordinary.jpg'),photo);
+ await command({type:'roots.addAndScan',absolutePath:root});const media=await command({type:'media.list',limit:100}),apple=media.find(row=>row.absolutePath.endsWith('Apple.jpg')),motion=media.find(row=>row.absolutePath.endsWith('Android.jpg')),still=media.find(row=>row.absolutePath.endsWith('Ordinary.jpg'));assert(apple&&motion&&still);
+ for(const row of media)await command({type:'media.thumbnail',id:row.id});
+ assert((await command({type:'media.livePhoto',id:apple.id})).videoId);assert.equal((await command({type:'media.livePhoto',id:motion.id})).length,bytes.length);assert.equal(await command({type:'media.livePhoto',id:still.id}),null);
+ const range=await page.evaluate(async id=>{const r=await fetch(window.lumina.mediaUrl('live',id),{headers:{range:'bytes=4-11'}});return {status:r.status,range:r.headers.get('content-range'),bytes:[...new Uint8Array(await r.arrayBuffer())]};},motion.id);assert.equal(range.status,206);assert.equal(range.range,`bytes 4-11/${bytes.length}`);assert.deepEqual(range.bytes,[...bytes.subarray(4,12)]);pass('Apple照片与MOV配对、Android嵌入片段及虚拟字节范围读取正确，普通照片不会误播');
+ await page.keyboard.press('F5');
+ const tile=page.locator(`[data-media-id="${apple.id}"]`);await tile.waitFor();await page.waitForFunction(id=>{const v=document.querySelector(`[data-media-id="${id}"] .live-photo video`);return v?.readyState>=2&&!v.paused&&v.currentTime>0;},apple.id);await page.waitForFunction(id=>document.querySelector(`[data-media-id="${id}"] .live-photo video`)?.readyState>=2,motion.id);assert.equal(await page.locator(`[data-media-id="${still.id}"] [data-live="true"]`).count(),0);await page.screenshot({path:path.join(qaRoot,'live-default.png')});pass('首次使用默认开启实况，未悬停也自动播放，保留实况标识');
+ const filter=page.getByRole('button',{name:'实况',exact:true}).first();await filter.click();await page.waitForFunction(id=>document.querySelector(`[data-media-id=\"${id}\"]`),apple.id);assert.equal(await page.locator('.media-card:visible').count(),1);assert.equal(await page.locator('.media-card:visible').filter({hasText:'Apple.mov'}).count(),0);pass('图库筛选实况只显示照片卡片，配对视频不会再次出现');await page.getByRole('button',{name:'全部',exact:true}).click();
+ const delivery=await command({type:'media.delivery',mediaIds:[apple.id]});assert.equal(delivery.length,1);assert.equal(delivery[0].absolutePath,apple.absolutePath);assert.deepEqual(await readFile(apple.absolutePath),photo);pass('复制与拖出使用静态照片原件，不自动附加MOV');
+ async function iconBounds(locator){return locator.locator('.live-photo-state-icon').evaluate(node=>{const box=node.getBoundingClientRect();return {width:box.width,height:box.height};});}
+ const galleryBadge=tile.locator('.live-photo-badge'),galleryOn=await iconBounds(galleryBadge),galleryButtonOn=await galleryBadge.boundingBox();
+ await galleryBadge.click();const galleryOff=await iconBounds(galleryBadge),galleryButtonOff=await galleryBadge.boundingBox();
+ assert.deepEqual(galleryOn,{width:10,height:10});assert.deepEqual(galleryOff,galleryOn);assert.equal(galleryButtonOff.width,galleryButtonOn.width);assert.equal(galleryButtonOff.height,galleryButtonOn.height);
+ assert.equal(await galleryBadge.getAttribute('title'),null);await galleryBadge.click();pass('图库开关使用同尺寸圆形图标，开关前后按钮尺寸不变');
+ const playlist=await command({type:'media.playlist',source:{scope:'library',query:'',sortBy:'fileTime',sort:'desc'}});
+ assert.equal(playlist.length,3);assert(!playlist.includes(media.find(row=>row.absolutePath.endsWith('Apple.mov')).id));
+ await tile.dblclick();const viewer=page.getByRole('dialog',{name:'媒体查看器',exact:true});await viewer.waitFor();const toggle=viewer.getByRole('button',{name:'关闭实况',exact:true});await toggle.waitFor();await page.waitForFunction(()=>document.querySelector('.live-photo-viewer video')?.readyState>=2);
+ await page.waitForFunction(()=>document.querySelectorAll('.filmstrip-canvas>button[data-film-index]').length===3);
+ assert.equal(await viewer.locator('.filmstrip').getByRole('button',{name:'Apple.mov',exact:true}).count(),0);const viewerOn=await iconBounds(toggle);await toggle.click();assert.deepEqual(await iconBounds(viewer.getByRole('button',{name:'开启实况',exact:true})),viewerOn);
+ assert.equal(await viewer.locator('.live-photo video').count(),0);assert.equal(await page.evaluate(()=>localStorage.getItem('lumina.livePhotos')),'false');await viewer.getByRole('button',{name:'关闭',exact:true}).click();
+ pass('胶片条将照片和配对MOV合为一项，查看器开关图标也保持同尺寸');
+ await tile.dblclick();await viewer.getByRole('button',{name:'开启实况',exact:true}).waitFor();assert.equal(await viewer.locator('.live-photo video').count(),0);await viewer.getByRole('button',{name:'开启实况',exact:true}).click();await page.waitForFunction(()=>document.querySelector('.live-photo-viewer video')?.readyState>=2);await page.screenshot({path:path.join(qaRoot,'live-viewer.png')});await viewer.getByRole('button',{name:'关闭',exact:true}).click();pass('查看器实况开关与图库联动，关闭释放播放器，重新打开记住关闭状态');
+ await page.getByRole('button',{name:/常规$/}).first().click();await page.waitForFunction(()=>document.querySelectorAll('.live-photo video').length===0);pass('切到无媒体页面时释放所有实况播放器');
+ assert.deepEqual(errors,[]);await writeFile(path.join(qaRoot,'checks.json'),JSON.stringify({ok:true,version:'3.2.16',localOnly:true,checks,errors},null,2));console.log(JSON.stringify({ok:true,qaRoot,groups:checks.length}));
+}catch(error){console.error('QA ROOT '+qaRoot);await page.screenshot({path:path.join(qaRoot,'failure.png')}).catch(()=>{});throw error;}finally{clearTimeout(timer);await desktop.close().catch(()=>{});}

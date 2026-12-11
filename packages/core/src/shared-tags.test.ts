@@ -1,3 +1,4 @@
+import {randomUUID} from 'node:crypto';
 import {beforeEach,afterEach,it,expect} from 'vitest';
 import {mkdtemp,mkdir,rm,readdir,copyFile} from 'node:fs/promises';
 import os from 'node:os';
@@ -9,8 +10,21 @@ import {LibraryService} from './service.js';
 import {userErrorMessage} from '@lumina/contracts';
 let db:LuminaDatabase,service:LibraryService,temp:string,media:any[];
 const command=(input:unknown):Promise<any>=>service.handle(input);
+it('persists selected tag paths through queued edits and removes one branch without affecting another',async()=>{
+ const A=await command({type:'tags.create',name:'路径甲'}),B=await command({type:'tags.create',name:'路径乙'}),a=await command({type:'tags.create',name:'共享子标签',parentIds:[A.id,B.id]});
+ const id=media[0].id;
+ await finishTask((await command({type:'jobs.start',kind:'tags',mediaIds:[id],tagName:a.name??'共享子标签',pathIds:[A.id,a.id]})).id);
+ expect(await command({type:'media.search',query:'',tagNames:['路径乙']})).toEqual([]);
+ expect((await command({type:'media.tagSummary',mediaIds:[id]})).filter((row:any)=>!row.inherited)).toMatchObject([{pathIds:[A.id,a.id],count:1}]);
+ await command({type:'media.addTag',id,tagName:'共享子标签',pathIds:[B.id,a.id]});
+ await finishTask((await command({type:'jobs.start',kind:'tags',mediaIds:[id],tagName:'路径甲',pathIds:[A.id],tagAction:'remove',tagBranch:true})).id);
+ expect((await command({type:'media.tagSummary',mediaIds:[id]})).filter((row:any)=>!row.inherited)).toMatchObject([{pathIds:[B.id,a.id]}]);
+ const fresh=await command({type:'jobs.start',kind:'tags',mediaIds:media.map(item=>item.id),tagName:'新建的根标签',resolveTagPath:true});await finishTask(fresh.id);
+ const payload=JSON.parse((db.prepare('SELECT payload_json FROM tasks WHERE id=?').get(fresh.id) as any).payload_json);expect(payload.options.pathIds).toHaveLength(1);
+ expect((await command({type:'media.tagSummary',mediaIds:media.map(item=>item.id)})).find((row:any)=>row.name==='新建的根标签')).toMatchObject({legacy:false,count:3});
+});
 async function finishTask(id:string){for(let i=0;i<1000;i++){const job=await command({type:'jobs.result',id});if(!job.active && ['completed','failed'].includes(job.status)){expect(job.status).toBe('completed');return job;}await new Promise(resolve=>setTimeout(resolve,10));}throw new Error('task timeout');}
-beforeEach(async()=>{temp=await mkdtemp(path.join(os.tmpdir(),'lumina-shared-tags-'));const fixtures=path.join(temp,'fixtures');await mkdir(fixtures);for(let i=0;i<3;i++)await sharp({create:{width:64+i,height:48,channels:3,background:'blue'}}).jpeg().toFile(path.join(fixtures,`sample-${i}.jpg`));db=openDatabase(path.join(temp,'library.db'));service=new LibraryService(db,path.join(temp,'cache'));await command({type:'roots.addAndScan',absolutePath:fixtures});media=await command({type:'media.list'});});
+beforeEach(async()=>{temp=path.join(os.tmpdir(),'lumina-shared-tags-'+randomUUID());await mkdir(temp);const fixtures=path.join(temp,'fixtures');await mkdir(fixtures);for(let i=0;i<3;i++)await sharp({create:{width:64+i,height:48,channels:3,background:'blue'}}).jpeg().toFile(path.join(fixtures,`sample-${i}.jpg`));db=openDatabase(path.join(temp,'library.db'));service=new LibraryService(db,path.join(temp,'cache'));await command({type:'roots.addAndScan',absolutePath:fixtures});media=await command({type:'media.list'});});
 afterEach(async()=>{service.close();closeDatabase(db);await rm(temp,{recursive:true,force:true,maxRetries:4});});
 it('deletes a manually selected representative and requires acknowledgement before deleting an entire duplicate group',async()=>{
  await copyFile(media[0].absolutePath,path.join(temp,'fixtures','copy-a.jpg'));await copyFile(media[0].absolutePath,path.join(temp,'fixtures','copy-b.jpg'));await command({type:'roots.scan',id:(await command({type:'roots.list'}))[0].id});await finishTask((await command({type:'jobs.start',kind:'duplicates'})).id);
@@ -43,16 +57,16 @@ it('tags a whole root including nested, hidden and disabled media without crossi
  await finishTask((await command({type:'jobs.start',kind:'tags',rootId:root.id,mediaIds:ids,tagName:'目录批量',tagAction:'remove'})).id);for(const id of ids)expect(await command({type:'media.tags',id})).toHaveLength(0);
 });
 it('counts all recycle entries beyond the loaded page, including hidden and disabled sources',async()=>{
- expect(await command({type:'trash.stats'})).toEqual({total:0,sizeBytes:0});
+ expect(await command({type:'trash.stats'})).toEqual({expired:0,total:0,sizeBytes:0});
  const chosen=media.slice(0,2),sizeBytes=chosen.reduce((sum,item)=>sum+item.sizeBytes,0);
  expect((await command({type:'trash.put',mediaIds:chosen.map(item=>item.id)})).every((item:any)=>item.ok)).toBe(true);
- expect(await command({type:'trash.stats'})).toEqual({total:2,sizeBytes});
- await command({type:'trash.restore',mediaIds:[chosen[0].id]});expect(await command({type:'trash.stats'})).toEqual({total:1,sizeBytes:chosen[1].sizeBytes});
- await command({type:'trash.purge',mediaIds:[chosen[1].id],destination:'permanent'});expect(await command({type:'trash.stats'})).toEqual({total:0,sizeBytes:0});
+ expect(await command({type:'trash.stats'})).toEqual({expired:0,total:2,sizeBytes});
+ await command({type:'trash.restore',mediaIds:[chosen[0].id]});expect(await command({type:'trash.stats'})).toEqual({expired:0,total:1,sizeBytes:chosen[1].sizeBytes});
+ await command({type:'trash.purge',mediaIds:[chosen[1].id],destination:'permanent'});expect(await command({type:'trash.stats'})).toEqual({expired:0,total:0,sizeBytes:0});
  // Synthetic entries exercise pagination without deleting hundreds of fixture files.
  db.transaction(()=>{for(let i=0;i<205;i++){const id=`trash-stat-${i}`,file=path.join(temp,`synthetic-${i}.jpg`);db.prepare('INSERT INTO media(id,absolute_path,kind,size_bytes,modified_at_ms,fingerprint) VALUES(?,?,?,?,?,?)').run(id,file,'photo',i+1,1,id);db.prepare("INSERT INTO trash_entries(media_id,original_path,stored_path,state,snapshot_json,retention_days,expiry_action) VALUES(?,?,?,'stored','{}',NULL,'permanent')").run(id,file,file+'.trash');}})();
  db.prepare('INSERT INTO hidden_media(media_id) VALUES(?)').run('trash-stat-0');await command({type:'roots.setEnabled',id:(await command({type:'roots.list'}))[0].id,enabled:false});
- expect(await command({type:'trash.list'})).toHaveLength(200);expect(await command({type:'trash.stats'})).toEqual({total:205,sizeBytes:205*206/2});
+ expect(await command({type:'trash.list'})).toHaveLength(200);expect(await command({type:'trash.stats'})).toEqual({expired:0,total:205,sizeBytes:205*206/2});
 });
 it('stores one shared label, inherits every parent, and deduplicates diamond paths in search and smart albums',async()=>{
  const a=await command({type:'tags.create',name:'人物'}),b=await command({type:'tags.create',name:'旅行'});

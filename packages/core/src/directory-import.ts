@@ -1,3 +1,4 @@
+import {assertTaskCapacity} from './task-capacity.js';
 import {readdir,stat,lstat} from 'node:fs/promises';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
@@ -58,13 +59,13 @@ export class DirectoryImports{
    for(const part of rule.relativePath.split('/').filter(Boolean)){current=path.join(current,part);const info=await lstat(current);if(!info.isDirectory() || info.isSymbolicLink())throw new Error('规则中的子目录不存在或不是实际目录');}
    known.add(rule.relativePath);
   }
-  const root=this.db.transaction(()=>{const root=existing??addLibraryRoot(this.db,absolutePath,input.label);this.db.prepare('UPDATE library_roots SET label=? WHERE id=?').run(input.label,root.id);if(changed){saveDirectoryConfiguration(this.db,root.id,options);rememberDirectoryPaths(this.db,root.id,[...known]);ensureDirectoryAlbums(this.db,root.id,[...known]);}return {...root,label:input.label};})();
+  const root=this.db.transaction(()=>{if(changed)assertTaskCapacity(this.db);const root=existing??addLibraryRoot(this.db,absolutePath,input.label);this.db.prepare('UPDATE library_roots SET label=? WHERE id=?').run(input.label,root.id);if(changed){saveDirectoryConfiguration(this.db,root.id,options);rememberDirectoryPaths(this.db,root.id,[...known]);ensureDirectoryAlbums(this.db,root.id,[...known]);}return {...root,label:input.label};})();
   if(!changed){this.notify();return {root};}
-  const id=randomUUID();this.db.prepare("INSERT INTO tasks(id,kind,status,total,payload_json) VALUES(?,'directory-rules','queued',0,?)").run(id,JSON.stringify({root:absolutePath,rootId:root.id,phase:existing?'apply':'scan',applyTags:rulesChanged,options:{...options,absolutePath,label:input.label},info:{snapshotVersion:1}}));this.sync();this.notify();void this.run(id);return {root,taskId:id};
+  assertTaskCapacity(this.db);const id=randomUUID();this.db.prepare("INSERT INTO tasks(id,kind,status,total,payload_json) VALUES(?,'directory-rules','queued',0,?)").run(id,JSON.stringify({root:absolutePath,rootId:root.id,phase:existing?'apply':'scan',applyTags:rulesChanged,options:{...options,absolutePath,label:input.label},info:{snapshotVersion:1}}));this.sync();this.notify();void this.run(id);return {root,taskId:id};
  }
  control(id:string,action:string){const task=this.db.prepare("SELECT status FROM tasks WHERE id=? AND kind='directory-rules'").get(id) as {status:string}|undefined;if(!task)throw new Error('任务不存在');
   if(action==='pause' || action==='cancel'){if(!['running','queued','paused'].includes(task.status))return {ok:true,status:task.status};this.db.prepare('UPDATE tasks SET status=? WHERE id=?').run(action==='pause'?'paused':'cancelled',id);this.db.prepare("UPDATE tasks SET status=? WHERE id=? AND status IN('running','queued','paused')").run(action==='pause'?'paused':'cancelled',id+'-scan');this.notify();return {ok:true};}
-  if(this.active.has(id))throw new Error('正在停止任务，请稍后恢复');this.db.prepare("UPDATE tasks SET status='queued',error_message=NULL WHERE id=?").run(id);void this.run(id);return {ok:true};
+  if(this.active.has(id))throw new Error('正在停止任务，请稍后恢复');assertTaskCapacity(this.db,id);this.db.prepare("UPDATE tasks SET status='queued',error_message=NULL WHERE id=?").run(id);void this.run(id);return {ok:true};
  }
  private async run(id:string){if(this.active.has(id))return;this.active.add(id);this.db.prepare("UPDATE tasks SET status='running' WHERE id=?").run(id);this.notify();try{
   const payload=JSON.parse((this.db.prepare('SELECT payload_json AS value FROM tasks WHERE id=?').get(id) as {value:string}).value);const root=listLibraryRoots(this.db).find(row=>row.id===payload.rootId);if(!root)throw new Error('图库目录已移除');

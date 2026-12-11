@@ -10,6 +10,9 @@ const stage = path.join(root, 'build-staging', `desktop-${Date.now()}`);
 await mkdir(stage, { recursive: true });
 const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 const manifest=JSON.parse(await readFile(path.join(desktop,'package.json'),'utf8'));
+// Windows uses the executable FileDescription in its network access prompt.
+// Keep the product name independent of the release version.
+manifest.description='Lumina';
 manifest.dependencies=Object.fromEntries(Object.entries(manifest.dependencies??{}).filter(([,version])=>!String(version).startsWith('workspace:')));
 await writeFile(path.join(stage,'package.json'),JSON.stringify(manifest,null,2));
 await cp(path.join(desktop, 'dist'), path.join(stage, 'dist'), { recursive: true });

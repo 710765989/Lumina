@@ -74,6 +74,11 @@ it('refresh and retry validate a healthy preview without regenerating it',async(
  await service!.handle({type:'media.previewPath',id:media.id,regenerate:true});await service!.handle({type:'media.previewPath',id:media.id,regenerate:true});
  expect(writes.files).toHaveLength(1);expect((await stat(first.cachePath)).mtimeMs).toBe(stamp.mtimeMs);
 });
+it('reuses a PC preview to build one compact network preview without reopening the missing original',async()=>{
+ const media=await library(),pc:any=await service!.handle({type:'media.previewPath',id:media.id});await unlink(source);writes.files=[];
+ const results=await Promise.all(Array.from({length:12},()=>service!.handle({type:'media.previewPath',id:media.id,network:true}))) as any[];expect(new Set(results.map(row=>row.cachePath)).size).toBe(1);expect(writes.files).toHaveLength(1);expect(results[0].cachePath).toMatch(/\.webp$/u);expect((await sharp(results[0].cachePath).metadata()).width).toBe(900);await expect(stat(pc.cachePath)).resolves.toBeTruthy();
+ const stamp=(await stat(results[0].cachePath)).mtimeMs;await service!.handle({type:'media.previewPath',id:media.id,network:true});expect(writes.files).toHaveLength(1);expect((await stat(results[0].cachePath)).mtimeMs).toBe(stamp);
+});
 
 it('bounds photo preview generation at two without blocking unrelated cached reads',async()=>{
  const media=await library();const ids=Array.from({length:7},(_,i)=>`preview-${i}`);for(const id of ids)db!.prepare("INSERT INTO media(id,absolute_path,kind,size_bytes,modified_at_ms,fingerprint) VALUES(?,?,'photo',100,1,?)").run(id,path.join(root,id+'.png'),id);

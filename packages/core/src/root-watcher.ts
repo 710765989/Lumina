@@ -13,9 +13,9 @@ export class RootWatcher {
   private retryTimer?: ReturnType<typeof setInterval>;
   private started = false;private lastScan=new Map<string,number>();
   constructor(private db: LuminaDatabase, private notify: () => void,private ignored:string[]=[] ) {}
-  private ignoredChange:(file:string)=>boolean=()=>false;
+  private ignoredChange:(file:string)=>boolean|Promise<boolean>=()=>false;
   setIgnored(roots:string[]){this.ignored=roots;}
-  ignoreChanges(check:(file:string)=>boolean){this.ignoredChange=check;}
+  ignoreChanges(check:(file:string)=>boolean|Promise<boolean>){this.ignoredChange=check;}
   start() { this.started = true; this.sync(); this.retryTimer = setInterval(() => this.sync(), 15000); this.retryTimer.unref(); }
   sync() {
     if (!this.started) return;
@@ -28,7 +28,7 @@ export class RootWatcher {
           if(!this.started||!this.db.open)return;
           if (!filename || /(?:^|[\\/])\.lumina-(?:trash|export-)/u.test(String(filename))) return;
           if(event==='change' && mediaKindFromPath(String(filename))==='unknown')return;
-          const changed=path.resolve(root.absolutePath,String(filename));if(this.ignoredChange(changed))return;if(this.ignored.some(directory=>{const relative=path.relative(directory,changed);return relative===''||relative!=='..'&&!relative.startsWith(`..${path.sep}`)&&!path.isAbsolute(relative);}))return;
+          const changed=path.resolve(root.absolutePath,String(filename));if(await this.ignoredChange(changed))return;if(!this.started||!this.db.open)return;if(this.ignored.some(directory=>{const relative=path.relative(directory,changed);return relative===''||relative!=='..'&&!relative.startsWith(`..${path.sep}`)&&!path.isAbsolute(relative);}))return;
           if(event==='change'){
             const known=this.db.prepare('SELECT size_bytes AS bytes,modified_at_ms AS modified FROM media WHERE absolute_path=?').get(changed) as {bytes:number;modified:number}|undefined;
             if(known)try{const current=await stat(changed);if(current.isFile()&&current.size===known.bytes&&Math.abs(current.mtimeMs-known.modified)<1)return;}catch{/* Removal or an offline path is handled by the normal incremental scan. */}

@@ -1,8 +1,10 @@
 import {t,getLanguage} from './i18n';
-type TaskLike={kind:string;total:number;payloadJson?:string|null;options?:Record<string,any>;info?:{tagPath?:string;rootPath?:string;scopeCount?:number;selectedCount?:number;scopeLabel?:string}};
+type TaskLike={status?:string;kind:string;total:number;payloadJson?:string|null;options?:Record<string,any>;info?:{tagPath?:string;rootPath?:string;scopeCount?:number;selectedCount?:number;scopeLabel?:string}};
 export function taskInformation(task:TaskLike){
   let payload:any={};try{payload=JSON.parse(task.payloadJson??'{}')??{};}catch{}
   const options=task.options??payload.options??payload;const info=task.info??payload.info??{};const total=task.total??0;
+  if(task.kind==='vault-move')return {title:t('迁移保险库'),description:t('从「{0}」迁移到「{1}」；前半段复制校验，后半段清理旧文件。切换前取消保留原位置，切换后只能暂停清理。',[options.sourceDirectory??'',options.directory??''])};
+  if(task.kind==='vault')return {title:options.action==='restore'?t('移出保险库'):t('移入保险库'),description:info.superseded?t('已由后续保险库操作替代，不能恢复此任务。'):['running','queued'].includes(task.status??'')?t('处理 {0} 项媒体；{1}{2}可暂停或取消，已完成的文件操作保留。',[total,info.phase?t(info.phase):'',info.phase?` ${info.currentPercent??0}% · `:'']):t('处理 {0} 项媒体，已完成的文件操作保留。',[total])};
   if(task.kind==='import')return {title:t("导入媒体"),description:t("复制 {0} 项媒体到「{1}」；保留来源文件和目录层级，{2}。", [total, options.directory??'', options.conflictPolicy==='overwrite'?t("按确认覆盖同名文件"):options.conflictPolicy==='skip'?t("跳过同名文件"):t("同名内容不同则自动改名")])};
   if(task.kind==='cache-move')return {title:t("移动媒体缓存"),description:t("从「{0}」移动到「{1}」；校验成功后切换，保留原媒体和数据库。", [payload.source??options.sourceDirectory??t("旧记录未保存来源目录"), payload.target??options.directory??''])};
   if(task.kind==='cache-cleanup')return {title:t("清理缓存"),description:t("范围：{0}；核对并清理 {1} 个缓存文件。保留原媒体与索引；已更新、正在生成或被占用的文件会跳过。", [info.scopeLabel??t("缓存目录"), total])};

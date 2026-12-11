@@ -1,3 +1,4 @@
+import {assertTaskCapacity} from './task-capacity.js';
 import {moveInventory} from './cache-inventory.js';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
@@ -8,7 +9,7 @@ import type {LuminaDatabase} from '@lumina/storage';
 import {hashFile} from './file-operations.js';
 import {inside} from './media-import.js';
 const marker='.lumina-cache.json';
-const generated=(name:string)=>/^(?:[\w-]+-[a-f0-9]{16}\.jpg|preview-[a-f0-9]{64}\.png|playback-[a-f0-9]{64}\.mp4)$/u.test(name);
+const generated=(name:string)=>/^(?:[\w-]+-[a-f0-9]{16}\.jpg|preview-[a-f0-9]{64}\.(?:png|webp)|playback-[a-f0-9]{64}\.mp4)$/u.test(name);
 const stamp=(info:{size:number;mtimeMs:number;ino:number})=>`${info.size}:${info.mtimeMs}:${info.ino}`;
 type Entry={name:string;source:string;relative:string;bytes:number;stamp:string};
 type Plan={target:string;entries:Entry[];skipped:number;created:number};
@@ -80,7 +81,7 @@ export class CacheLocation {
  private protectedFile(file:string){return Boolean(this.db.prepare('SELECT 1 FROM media WHERE absolute_path=? COLLATE NOCASE UNION ALL SELECT 1 FROM trash_entries WHERE stored_path=? COLLATE NOCASE LIMIT 1').get(file,file));}
  async preview(target:string){
   if(this.current||this.recovering.size)throw new Error('已有缓存迁移正在执行');const checked=await this.validate(target),entries:Entry[]=[];let skipped=0;
-  const walk=async(directory:string)=>{for(const item of await readdir(directory,{withFileTypes:true})){const source=path.join(directory,item.name);if(item.isSymbolicLink()){skipped++;continue;}if(item.isDirectory())await walk(source);else if(item.isFile()&&item.name!==marker){if(!generated(item.name)||this.protectedFile(source)){skipped++;continue;}const info=await lstat(source);if(info.isSymbolicLink())throw new Error('缓存文件路径已变化，请重试');entries.push({name:item.name,source,relative:path.relative(this.root!,source),bytes:info.size,stamp:stamp(info)});}if(entries.length%100===0)await new Promise(resolve=>setTimeout(resolve,0));}};
+  const walk=async(directory:string)=>{for(const item of await readdir(directory,{withFileTypes:true})){const source=path.join(directory,item.name);if(item.isSymbolicLink()){skipped++;continue;}if(item.isDirectory())await walk(source);else if(item.isFile()&&item.name!==marker){if(!generated(item.name)||this.protectedFile(source)){skipped++;continue;}const info=await lstat(source);if(info.isSymbolicLink())throw new Error('缓存文件路径已变化，请重试');entries.push({name:item.name,source,relative:path.relative(this.root!,source),bytes:info.size,stamp:stamp(info)});}if(entries.length%100===0)await new Promise<void>(resolve=>setImmediate(resolve));}};
   if(this.root)try{const info=await lstat(this.root);if(info.isSymbolicLink())throw new Error('当前缓存目录是链接，不能自动移动');await walk(this.root);}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
   const bytes=entries.reduce((sum,row)=>sum+row.bytes,0),space=await statfs(checked.ancestor);if(space.bavail*space.bsize<bytes)throw new Error('目标磁盘空间不足，请更换缓存目录');
   const token=randomUUID();for(const [key,value] of this.plans)if(Date.now()-value.created>600000)this.plans.delete(key);this.plans.set(token,{target:checked.target,entries,skipped,created:Date.now()});return {token,source:this.root??'',target:checked.target,count:entries.length,bytes,skipped};
@@ -88,7 +89,7 @@ export class CacheLocation {
  start(token:string){
   if(this.current||this.recovering.size)throw new Error('已有缓存迁移正在执行');const plan=this.plans.get(token);if(!plan||Date.now()-plan.created>600000)throw new Error('迁移预览已过期，请重新确认');this.plans.delete(token);
   const id=randomUUID(),payload:Payload={source:this.root??'',target:plan.target,phase:'copy',options:{directory:plan.target,sourceDirectory:this.root??''},info:{snapshotVersion:1}};
-  this.db.transaction(()=>{this.db.prepare("INSERT INTO tasks(id,kind,status,total,payload_json) VALUES(?,'cache-move','running',?,?)").run(id,plan.entries.length,JSON.stringify(payload));const insert=this.db.prepare('INSERT INTO job_items(task_id,media_id,file_path,size_bytes,fingerprint,ordinal,output) VALUES(?,?,?,?,?,?,?)');plan.entries.forEach((row,index)=>insert.run(id,row.relative,row.source,row.bytes,row.stamp,index,path.join(plan.target,row.relative)));})();
+  this.db.transaction(()=>{assertTaskCapacity(this.db);this.db.prepare("INSERT INTO tasks(id,kind,status,total,payload_json) VALUES(?,'cache-move','running',?,?)").run(id,plan.entries.length,JSON.stringify(payload));const insert=this.db.prepare('INSERT INTO job_items(task_id,media_id,file_path,size_bytes,fingerprint,ordinal,output) VALUES(?,?,?,?,?,?,?)');plan.entries.forEach((row,index)=>insert.run(id,row.relative,row.source,row.bytes,row.stamp,index,path.join(plan.target,row.relative)));})();
   this.current={id,abort:new AbortController(),committed:false,phase:'等待正在使用的缓存任务结束'};this.gate=new Promise(resolve=>{this.unlock=resolve;});this.notify();void this.run(id,plan,payload);return {id};
  }
  control(id:string,action:string){if(!this.current||this.current.id!==id)throw new Error('迁移已结束；需要重试时请重新选择缓存位置');if(action!=='cancel')throw new Error('缓存迁移只支持在切换前取消');if(this.current.committed)throw new Error('已切换到新缓存目录，正在完成旧缓存清理');this.current.abort.abort();return {ok:true};}
@@ -132,3 +133,4 @@ export class CacheLocation {
  recover(){for(const row of this.db.prepare("SELECT id,payload_json AS payload FROM tasks WHERE kind='cache-move' AND json_extract(payload_json,'$.phase')='cleanup'").all() as {id:string;payload:string}[]){const payload=JSON.parse(row.payload) as Payload;if(payload.target===this.root){this.recovering.add(row.id);void this.cleanup(row.id,payload).then(()=>{if(!this.closed&&this.db.open)this.db.prepare("UPDATE tasks SET status='completed' WHERE id=?").run(row.id);}).catch(()=>{}).finally(()=>{this.recovering.delete(row.id);if(!this.closed&&this.db.open)this.notify();});}}}
  close(){this.closed=true;this.current?.abort.abort();}
 }
+

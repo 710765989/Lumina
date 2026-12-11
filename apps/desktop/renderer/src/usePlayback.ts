@@ -1,4 +1,5 @@
 import {t} from './i18n';
+import {collapseLivePhotoCompanions,useLivePhotoPairs} from './live-photos';
 import type {MediaFilters} from './CollectionSearch';
 import {userErrorMessage} from './user-error';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -12,7 +13,8 @@ export type PlaybackSource = MediaFilters & ({ scope:'album'|'tag'; id:string;so
 // Keep only IDs for the full query and at most 21 nearby media records.
 // The gallery retains its own page boundaries and scroll position.
 export function usePlayback(item:Media, items:Media[], source:PlaybackSource|undefined, onChange:(item:Media)=>void, revision=0) {
-  const key=JSON.stringify({source:source ?? null,revision});
+  const pairsRevision=useLivePhotoPairs();
+  const key=JSON.stringify({source:source ?? null,revision,pairsRevision});
   const [playlist,setPlaylist]=useState<{key:string;ids:string[]}|null>(null);
   const [nearby,setNearby]=useState<Media[]>([]);
   const [error,setError]=useState('');
@@ -21,7 +23,7 @@ export function usePlayback(item:Media, items:Media[], source:PlaybackSource|und
   const pending=useRef(false);const version=useRef(0);
   const cached=useRef(new Map<string,Media>());
   const loaded=useMemo(()=>new Map(items.map((media)=>[media.id,media])),[items]);
-  const fallback=useMemo(()=>items.map((media)=>media.id),[items]);
+  const fallback=useMemo(()=>collapseLivePhotoCompanions(items).map((media)=>media.id),[items,pairsRevision]);
   const ids=source && playlist?.key===key ? playlist.ids : fallback;
   const ready=!source || playlist?.key===key;
   const index=ids.indexOf(item.id);

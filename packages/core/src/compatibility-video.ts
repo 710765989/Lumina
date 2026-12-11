@@ -32,7 +32,8 @@ export class CompatibilityVideos{
   if(this.db.open)this.db.prepare('UPDATE tasks SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?').run(status,current.taskId);
   current.abort.abort();this.notify();return {ok:true};
  }
- close(){for(const item of this.active.values())this.pause(item.id);this.closed=true;}
+ pauseAll(){for(const item of this.active.values())this.pause(item.id);}
+ close(){this.pauseAll();this.closed=true;}
  async prepare(id:string,root:string,session:string=randomUUID()):Promise<{cachePath:string}>{
   const request=this.preparing.then(()=>this.begin(id,root,session));this.preparing=request.then(()=>{},()=>{});return (await request).work;
  }

@@ -1,3 +1,4 @@
+import {libraryContentChanged} from '@lumina/contracts';
 import {useEffect,useState} from 'react';
 
 // Shared by library/album/tag search. Fetch only while the format picker is open;
@@ -13,7 +14,7 @@ export function useLibraryFormats(open:boolean,hiddenOnly=false){
  useEffect(()=>{
   if(!open)return;let valid=true,timer:ReturnType<typeof setTimeout>|undefined;
   const refresh=()=>void read(hiddenOnly).then(formats=>{if(valid)setState({hiddenOnly,formats});}).catch(()=>{});
-  refresh();const off=window.lumina.onLibraryChanged(()=>{clearTimeout(timer);timer=setTimeout(refresh,300);});
+  refresh();const off=window.lumina.onLibraryChanged(change=>{if(!libraryContentChanged(change))return;clearTimeout(timer);timer=setTimeout(refresh,300);});
   return()=>{valid=false;clearTimeout(timer);off();};
  },[open,hiddenOnly]);
  return state.hiddenOnly===hiddenOnly?state.formats:[];

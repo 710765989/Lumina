@@ -1,14 +1,16 @@
+import {tagPathSchema,tagSearchFields,tagFilterSchema} from './tag-path.js';
 import { z } from 'zod';
 
 const id = z.string().min(1).max(128);
 const ids = z.array(id).min(1).max(10000);
 const geoScope={country:z.string().optional(),region:z.string().optional(),city:z.string().optional(),noLocation:z.boolean().default(false)};
-const geoSearch={searchLanguage:z.enum(['zh-CN','en','ja']).optional(),query:z.string().max(200).default(''),fileNames:z.array(z.string().max(200)).max(20).optional(),excludeFileNames:z.array(z.string().max(200)).max(20).optional(),extensions:z.array(z.string().regex(/^(?:\*?\.)?[a-zA-Z0-9]{1,12}$/u)).max(20).optional(),tagNames:z.array(z.string().max(100)).max(20).optional(),excludeTagNames:z.array(z.string().max(100)).max(20).optional(),untaggedOnly:z.boolean().optional(),excludeUntagged:z.boolean().optional(),sortBy:z.enum(['fileTime','capturedAt','name','size']).optional(),sort:z.enum(['asc','desc']).optional(),timeFromMs:z.number().finite().optional(),timeBeforeMs:z.number().finite().optional()};
+const geoSearch={searchLanguage:z.enum(['zh-CN','en','ja']).optional(),query:z.string().max(200).default(''),fileNames:z.array(z.string().max(200)).max(20).optional(),excludeFileNames:z.array(z.string().max(200)).max(20).optional(),extensions:z.array(z.string().regex(/^(?:\*?\.)?[a-zA-Z0-9]{1,12}$/u)).max(20).optional(),...tagSearchFields,tagNames:z.array(z.string().max(100)).max(20).optional(),excludeTagNames:z.array(z.string().max(100)).max(20).optional(),untaggedOnly:z.boolean().optional(),excludeUntagged:z.boolean().optional(),sortBy:z.enum(['fileTime','capturedAt','name','size']).optional(),sort:z.enum(['asc','desc']).optional(),timeFromMs:z.number().finite().optional(),timeBeforeMs:z.number().finite().optional()};
 const paging = { limit: z.number().int().min(1).max(1000).default(200), offset: z.number().int().min(0).default(0) };
 const coverSort={sortBy:z.enum(['fileTime','capturedAt','name','size']).default('fileTime'),sort:z.enum(['asc','desc']).default('desc')};
 export const smartRuleSchema = z.object({
   relation: z.enum(['AND', 'OR']).default('AND'),
   tags: z.array(id).max(100), notTags: z.array(id).max(100).default([]),
+  tagFilters:z.array(tagFilterSchema).max(100).optional(),notTagFilters:z.array(tagFilterSchema).max(100).optional(),
   excludedMediaIds: z.array(id).max(10000).default([]),
 });
 export type SmartRule = z.infer<typeof smartRuleSchema>;
@@ -24,11 +26,13 @@ export const organizationCommandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('albums.cover'), id }),
   z.object({ type: z.literal('albums.defaultCover'), id, rule: smartRuleSchema.optional() }),
   z.object({ type: z.literal('albums.candidates'), id, searchLanguage:z.enum(['zh-CN','en','ja']).optional(), query: z.string().max(200).default(''), rule: smartRuleSchema.optional(), ...paging }),
-  z.object({ type: z.literal('albums.edit'), id: id.optional(), name: z.string().trim().min(1).max(200), description: z.string().max(2000).default(''), tagIds: z.array(id).max(100).default([]), coverMediaId: id.nullable().optional(),parentId:id.nullable().optional() }),
-  z.object({ type: z.literal('tags.options'), id, color: z.string().regex(/^#[\da-f]{6}$/i), group: z.string().max(100), aliases: z.array(z.string().trim().min(1).max(100)).max(300), blocked: z.boolean() }),
+  z.object({ type: z.literal('albums.edit'),tagPaths:z.array(tagPathSchema).max(100).optional(), id: id.optional(), name: z.string().trim().min(1).max(200), description: z.string().max(2000).default(''), tagIds: z.array(id).max(100).default([]), coverMediaId: id.nullable().optional(),parentId:id.nullable().optional() }),
+  z.object({ type: z.literal('tags.options'), id, color: z.string().regex(/^#[\da-f]{6}$/i), group: z.string().max(100), aliases: z.array(z.string().trim().min(1).max(100)).max(300), blocked: z.boolean(),catalogHidden:z.boolean().optional() }),
   z.object({ type: z.literal('tags.mergePreview'), sourceId: id, targetId: id }),
   z.object({ type: z.literal('tags.visibilityPreview'), id }),
   z.object({ type: z.literal('tags.setHidden'), id, hidden:z.boolean() }),
+  z.object({type:z.literal('tags.setPrivacy'),id,hidden:z.boolean(),catalogHidden:z.boolean()}),
+  z.object({ type: z.literal('tags.setCatalogHidden'), id, hidden:z.boolean() }),
   z.object({ type: z.literal('tags.recent') }),
   z.object({type:z.literal('tags.searchPreferences')}),
   z.object({type:z.literal('tags.configureSearch'),order:z.enum(['recent','name'])}),
@@ -48,10 +52,14 @@ export const organizationCommandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('tags.merge'), sourceId: id, targetId: id, revision: z.string() }),
   z.object({ type: z.literal('hidden.list'), ...paging }),
   z.object({ type: z.literal('media.details'), id }),
+  z.object({ type: z.literal('media.albums'), id }),
+  z.object({ type: z.literal('albums.reveal'), id, mediaId:id, ...coverSort }),
+  z.object({ type: z.literal('media.livePhoto'), id }),
+  z.object({ type: z.literal('media.livePhotoBundle'), id }),
   z.object({ type: z.literal('media.animation'), id }),
   z.object({ type: z.literal('media.tagSummary'), mediaIds: ids }),
   z.object({ type: z.literal('media.delivery'), mediaIds: ids, includeHidden:z.boolean().default(false) }),
-  z.object({ type: z.literal('media.previewPath'), id, fullSize: z.boolean().default(false), regenerate: z.boolean().default(false) }),
+  z.object({ type: z.literal('media.previewPath'), id, fullSize: z.boolean().default(false), network: z.boolean().default(false), regenerate: z.boolean().default(false) }),
   z.object({ type: z.literal('media.compatibilityPath'), id,session:z.string().uuid().optional() }),
   z.object({type:z.literal('media.pauseCompatibility'),id,session:z.string().uuid().optional()}),
   z.object({ type: z.literal('media.hoverPreview'), id, session:z.string().uuid() }),
@@ -80,7 +88,7 @@ export const organizationCommandSchema = z.discriminatedUnion('type', [
   z.object({type:z.literal('imports.start'),token:z.string().uuid(),directory:z.string().min(1).max(4096),remember:z.boolean().default(false),conflictPolicy:z.enum(['rename','skip','overwrite']).default('rename'),conflictToken:z.string().uuid().optional()}),
   z.object({ type: z.literal('organization.settings') }),
   z.object({ type: z.literal('organization.configure'), retentionDays: z.union([z.literal(7), z.literal(30), z.literal(90), z.null()]), expiryAction: z.enum(['system', 'permanent']), watch: z.boolean(), deleteMode: z.enum(['software', 'system', 'permanent']), syncHidden: z.boolean().default(false), idleSlideshowMinutes:z.union([z.literal(0),z.literal(5),z.literal(10),z.literal(30)]).default(0) }),
-  z.object({ type: z.literal('jobs.start'),includeHidden:z.boolean().optional(),rootId:id.optional(), kind: z.enum(['duplicates', 'similar', 'geo', 'export', 'tags','delete','restore','purge','visibility']), mediaIds: z.array(id).max(100000).optional(), albumId: id.optional(), deleteMode:z.enum(['software','system','permanent']).default('software'),hidden:z.boolean().default(true),syncOnly:z.boolean().optional(),unhideTags:z.record(z.array(id).max(1000)).optional(),cleanup:z.object({allowDeleteAll:z.boolean().default(false),kind:z.enum(['duplicates','similar']),revision:z.string(),keepIds:z.array(id).default([]),hash:z.string().optional(),level:z.enum(['strict','standard','relaxed']).default('standard'),keepLargest:z.boolean().default(true),removeIds:z.array(id).optional()}).optional(), tagName:z.string().trim().min(1).max(100).optional(), tagAction:z.enum(['add','remove']).default('add'), directory: z.string().min(1).max(4096).optional(), naming: z.enum(['original', 'date', 'custom']).default('original'), prefix: z.string().trim().min(1).max(80).regex(/^[^<>:"/\\|?*\x00-\x1f]+$/u).default('Lumina'), folders: z.boolean().default(false), byAlbum: z.boolean().default(false), stripGps: z.boolean().default(false), xmp: z.boolean().default(false) }),
+  z.object({ type: z.literal('jobs.start'),includeHidden:z.boolean().optional(),rootId:id.optional(), kind: z.enum(['duplicates', 'similar', 'geo', 'export', 'tags','delete','restore','purge','visibility']), mediaIds: z.array(id).max(100000).optional(), albumId: id.optional(), deleteMode:z.enum(['software','system','permanent']).default('software'),hidden:z.boolean().default(true),syncOnly:z.boolean().optional(),unhideTags:z.record(z.array(id).max(1000)).optional(),cleanup:z.object({allowDeleteAll:z.boolean().default(false),kind:z.enum(['duplicates','similar']),revision:z.string(),keepIds:z.array(id).default([]),hash:z.string().optional(),level:z.enum(['strict','standard','relaxed']).default('standard'),keepLargest:z.boolean().default(true),removeIds:z.array(id).optional()}).optional(), pathIds:tagPathSchema.optional(),replaceLegacy:z.boolean().optional(),resolveTagPath:z.boolean().optional(),tagBranch:z.boolean().optional(),tagName:z.string().trim().min(1).max(100).optional(), tagAction:z.enum(['add','remove']).default('add'), directory: z.string().min(1).max(4096).optional(), naming: z.enum(['original', 'date', 'custom']).default('original'), prefix: z.string().trim().min(1).max(80).regex(/^[^<>:"/\\|?*\x00-\x1f]+$/u).default('Lumina'), folders: z.boolean().default(false), byAlbum: z.boolean().default(false), stripGps: z.boolean().default(false), xmp: z.boolean().default(false) }),
   z.object({ type: z.literal('jobs.control'), id, action: z.enum(['pause', 'resume', 'cancel', 'retry']) }),
   z.object({ type: z.literal('jobs.result'), id, ...paging }),
   z.object({ type: z.literal('duplicates.list') }),

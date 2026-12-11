@@ -19,8 +19,17 @@ it('shows only direct children when the album search is empty',()=>{
   expect(filterAlbums(albums,'','root').map(album=>album.id)).toEqual(['child']);
 });
 
-it('does not mix media records into album search results or apply the overview query to children',()=>{
+it('does not mix media records into album search results and scopes child searches to direct children',()=>{
   const mixed=[...albums,{id:'media',name:'旅行.jpg',absolutePath:'C:/旅行.jpg',kind:'photo'}] as Album[];
   expect(filterAlbums(mixed,'旅行',null).map(album=>album.id)).toEqual(['root']);
-  expect(filterAlbums(mixed,'旅行','root').map(album=>album.id)).toEqual(['child']);
+  expect(filterAlbums(mixed,'旅行','root').map(album=>album.id)).toEqual([]);
+  expect(filterAlbums(mixed,'京都','root').map(album=>album.id)).toEqual(['child']);
+  expect(filterAlbums(mixed,'春季','root').map(album=>album.id)).toEqual(['child']);
+  expect(filterAlbums(mixed,'京都','other').map(album=>album.id)).toEqual([]);
+});
+
+it('keeps grandchildren and unrelated matches out of direct child search results',()=>{
+ const rows=[...albums,{id:'grandchild',name:'京都远足',description:'',coverMode:'auto',parentId:'child'},{id:'other',name:'京都其他',description:'',coverMode:'auto'}] as Album[];
+ expect(filterAlbums(rows,'京都','root').map(album=>album.id)).toEqual(['child']);
+ expect(filterAlbums(rows,'','child').map(album=>album.id)).toEqual(['grandchild']);
 });

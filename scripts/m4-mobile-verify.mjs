@@ -1,0 +1,68 @@
+import {createRequire} from 'node:module';
+import {mkdir,readFile,writeFile} from 'node:fs/promises';
+import {execFileSync} from 'node:child_process';
+import {createServer} from 'node:net';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import {launchIsolated} from './electron-test-harness.mjs';
+const require=createRequire(import.meta.url),sharp=require('../apps/desktop/node_modules/sharp'),ffmpeg=require('../packages/core/node_modules/ffmpeg-static');
+const {desktop,page,qaRoot,command,errors}=await launchIsolated(process.argv[2],'m4-mobile'),checks=[],requests=[];
+const timer=setTimeout(()=>void desktop.close(),180000),pass=name=>{checks.push(name);console.log('PASS '+name);};
+async function until(check){const began=Date.now();while(!await check()){if(Date.now()-began>30000)throw Error('等待隔离验收状态超时');await new Promise(resolve=>setTimeout(resolve,80));}}
+let phone;
+try{
+ const version=JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8')).version;
+ assert.equal(await desktop.evaluate(({app})=>app.getVersion()),version);
+ await command({type:'organization.configure',...await command({type:'organization.settings'}),watch:false});
+ const root=path.join(qaRoot,'photos');await mkdir(root,{recursive:true});
+ const jpeg=await sharp({create:{width:480,height:320,channels:3,background:'#789b9b'}}).jpeg().toBuffer();
+ for(const name of ['live.jpg','still.jpg','portrait.jpg'])await writeFile(path.join(root,name),jpeg);
+ execFileSync(ffmpeg,['-v','error','-f','lavfi','-i','testsrc=size=320x240:rate=12','-t','2','-c:v','libx264','-pix_fmt','yuv420p','-movflags','+faststart',path.join(root,'movie.mp4')],{windowsHide:true,timeout:20000});
+ const movie=await readFile(path.join(root,'movie.mp4'));
+ await writeFile(path.join(root,'live.jpg'),Buffer.concat([jpeg,Buffer.from(' content.identifier 12345678-1234-1234-1234-123456789abc')]));await writeFile(path.join(root,'live.mp4'),Buffer.concat([movie,Buffer.from(' content.identifier 12345678-1234-1234-1234-123456789abc')]));await writeFile(path.join(root,'still.mp4'),movie);await writeFile(path.join(root,'other.mp4'),movie);
+ await writeFile(path.join(root,'android.jpg'),Buffer.concat([jpeg,Buffer.from(`GCamera:MicroVideoOffset="${movie.length}"`),movie]));
+ await command({type:'roots.configure',absolutePath:root,label:'手机验收',autoAlbums:true,hierarchy:false,rules:[]});
+ await until(async()=>(await command({type:'media.list',limit:20})).length===8&&!(await command({type:'tasks.list'})).some(row=>['queued','running'].includes(row.status)));
+ const media=await command({type:'media.list',limit:20}),still=media.find(row=>row.absolutePath.endsWith('still.jpg'));
+ await command({type:'media.setTags',id:still.id,tagNames:['手机标签']});
+ const probe=createServer();await new Promise(resolve=>probe.listen(0,'127.0.0.1',resolve));const port=probe.address().port;await new Promise(resolve=>probe.close(resolve));
+ const state=await command({type:'lan.start',address:'127.0.0.1',port}),pair=await command({type:'lan.pair',accountId:'local'});
+ const window=desktop.waitForEvent('window');
+ await desktop.evaluate(async({BrowserWindow},url)=>{const win=new BrowserWindow({width:410,height:900,show:true,webPreferences:{nodeIntegration:false,contextIsolation:true}});win.setContentSize(390,844);await win.loadURL(url);},state.url);
+ phone=await window;phone.setDefaultTimeout(15000);phone.on('pageerror',error=>errors.push(error.message));phone.on('request',request=>requests.push(request.url()));
+ await phone.getByLabel('配对码',{exact:true}).fill(pair.pairing.code);await phone.getByRole('button',{name:'连接图库',exact:true}).click();
+ await phone.locator('.media-card').first().waitFor();await until(async()=>await phone.locator('.media-card').count()===7);
+ assert.equal(requests.some(url=>/\/api\/(albums|tags)$/.test(url)),false);pass('首次图库不加载相册和标签，实况对按一项分页显示');
+ await until(async()=>await phone.locator('.mobile-gallery .live-badge').count()===2);
+ await until(async()=>await phone.locator('.mobile-gallery .mobile-live video.ready').count()===2);pass('Apple 配对视频和安卓内嵌片段均自动播放，默认开启实况');
+ const reads=()=>requests.filter(url=>/\/api\/media\?/.test(url)).length,before=reads();
+ for(const view of ['timeline','masonry','list','grid']){await phone.getByLabel('视图切换',{exact:true}).selectOption(view);await phone.locator(`[data-view="${view}"]`).waitFor();assert.equal(await phone.locator('.media-card').count(),7);const names=await phone.locator('.media-card').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('aria-label')));assert.equal(new Set(names).size,7);assert(!names.includes('live.mp4'));assert(names.includes('still.mp4'));assert.equal(await phone.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);}
+ assert.equal(reads(),before);pass('网格、时间、瀑布、列表切换不重新请求媒体，不横向溢出');
+ assert.equal(await phone.locator('.view-controls>button').count(),0);
+ await phone.locator('.mobile-gallery .live-badge').first().click();await until(async()=>await phone.locator('.mobile-gallery .mobile-live video').count()===0);
+ assert.equal(await phone.evaluate(()=>localStorage.getItem('lumina.mobile.live')),'false');await phone.locator('.mobile-gallery .live-badge').first().click();pass('移除右侧全局实况按钮，照片自身开关继续生效并保存状态');
+ const filterLabels=await phone.locator('.filters>div>button').allTextContents();assert.deepEqual(filterLabels,['全部','照片','视频','实况']);
+ await phone.locator('.filters').getByRole('button',{name:'实况',exact:true}).click();await until(async()=>await phone.locator('.media-card').count()===2);assert.deepEqual((await phone.locator('.media-card').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('aria-label')))).sort(),['android.jpg','live.jpg']);assert.equal(await phone.locator('.filters').getByRole('button',{name:'实况',exact:true}).getAttribute('class'),'selected');
+ await phone.locator('.filters').getByRole('button',{name:'全部',exact:true}).click();await until(async()=>await phone.locator('.media-card').count()===7);pass('照片和视频右侧新增实况筛选，包含配对照片与已识别安卓实况，可切回全部');
+ await phone.getByRole('button',{name:'still.jpg',exact:true}).click();await phone.getByRole('dialog').waitFor();await phone.locator('.zoom-photo .zoom-bitmap.is-ready').waitFor();await phone.getByRole('button',{name:'媒体信息',exact:true}).click();await phone.locator('.viewer-tags').getByRole('button',{name:/^#手机标签/}).waitFor();assert.equal(await phone.locator('.zoom-photo').count(),1);assert.equal(await phone.locator('.viewer-live').count(),1);await phone.getByRole('button',{name:'关闭',exact:true}).click();
+ await phone.getByRole('button',{name:'movie.mp4',exact:true}).click();await phone.getByRole('dialog').locator('video').waitFor();
+ await phone.getByRole('dialog').locator('video').evaluate(video=>{video.muted=true;return video.play();});
+ await phone.waitForFunction(()=>{const video=document.querySelector('.viewer-stage>video');return video&&video.readyState>=2&&video.currentTime>0;});
+ assert.equal(await phone.locator('.mobile-gallery .mobile-live video').count(),0);
+ await phone.getByRole('button',{name:'关闭',exact:true}).click();await phone.getByRole('button',{name:'other.mp4',exact:true}).click();
+ await phone.getByRole('dialog').locator('video').evaluate(video=>{video.muted=true;return video.play();});
+ await phone.waitForFunction(()=>{const video=document.querySelector('.viewer-stage>video');return video&&video.readyState>=2&&video.currentTime>0;});
+ await phone.getByRole('button',{name:'关闭',exact:true}).click();pass('照片切到视频、关闭后重新打开及切换视频均保留播放地址并能播放');
+ await phone.getByRole('button',{name:'live.jpg',exact:true}).click();await until(async()=>await phone.locator('.viewer-live video.ready').count()===1);await phone.getByRole('button',{name:'关闭',exact:true}).click();pass('大图实况播放正常，背后网格播放器暂停');
+ assert.equal(await phone.locator('.connection-help,.install-entry').count(),0);const catalogBefore=requests.filter(url=>/\/api\/(albums|tags|media\?)/.test(url)).length;await phone.locator('.bottom-tabs').getByRole('button',{name:'更多',exact:true}).click();await phone.getByText('Lumina '+version,{exact:true}).waitFor();assert.equal(await phone.locator('.search-field,.media-card').count(),0);assert.equal(requests.filter(url=>/\/api\/(albums|tags|media\?)/.test(url)).length,catalogBefore);assert.equal(await phone.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await phone.screenshot({path:path.join(qaRoot,'mobile-more.png')});pass('安装与帮助只在更多页显示，按需读取电脑版本，四页导航无溢出，不触发目录或媒体加载');
+ await phone.locator('.connection-help>summary').click();await phone.getByRole('button',{name:'检测连接',exact:true}).click();await phone.getByRole('status').filter({hasText:'连接耗时'}).waitFor();assert((await phone.locator('.direct-rule').innerText()).includes('127.0.0.1/32,DIRECT'));pass('网络检测返回往返耗时，按当前电脑地址提供 Clash Meta 直连规则');
+ await phone.locator('.bottom-tabs').getByRole('button',{name:'相册',exact:true}).click();await phone.locator('.album-card').first().waitFor();
+ await phone.locator('.bottom-tabs').getByRole('button',{name:'标签',exact:true}).click();await phone.getByRole('button',{name:/手机标签/}).waitFor();
+ const albums=requests.filter(url=>url.endsWith('/api/albums')).length,tags=requests.filter(url=>url.endsWith('/api/tags')).length;
+ await phone.locator('.bottom-tabs').getByRole('button',{name:'相册',exact:true}).click();await phone.locator('.album-card').first().waitFor();await phone.locator('.bottom-tabs').getByRole('button',{name:'标签',exact:true}).click();await phone.getByRole('button',{name:/手机标签/}).waitFor();assert.equal(requests.filter(url=>url.endsWith('/api/albums')).length,albums);assert.equal(requests.filter(url=>url.endsWith('/api/tags')).length,tags);pass('相册和标签按页独立加载，重复切页复用会话内目录缓存');
+ await phone.locator('.bottom-tabs').getByRole('button',{name:'图库',exact:true}).click();await phone.getByLabel('视图切换',{exact:true}).selectOption('list');await phone.reload();await phone.locator('[data-view="list"]').waitFor();await until(async()=>await phone.locator('.media-card').count()===7);pass('重新打开保留会话和视图，图库直接出现');
+ await phone.getByLabel('Language',{exact:true}).selectOption('en');await phone.getByRole('option',{name:'Masonry',exact:true}).waitFor({state:'attached'});await phone.getByLabel('Language',{exact:true}).selectOption('ja');await phone.getByRole('option',{name:'メイソンリー',exact:true}).waitFor({state:'attached'});await phone.getByLabel('Language',{exact:true}).selectOption('zh-CN');
+ await phone.getByLabel('视图切换',{exact:true}).selectOption('masonry');await phone.screenshot({path:path.join(qaRoot,'mobile-masonry.png')});pass('新增功能中英日文字可切换');
+ assert.deepEqual(errors,[]);await writeFile(path.join(qaRoot,'checks.json'),JSON.stringify({ok:true,version,localOnly:true,realUserDatabaseAccessed:false,checks,errors},null,2));console.log(JSON.stringify({ok:true,qaRoot,checks:checks.length}));
+}catch(error){console.error('QA ROOT '+qaRoot);await (phone??page).screenshot({path:path.join(qaRoot,'failure.png')}).catch(()=>{});throw error;}
+finally{clearTimeout(timer);await desktop.close().catch(()=>{});}

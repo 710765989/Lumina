@@ -1,3 +1,4 @@
+import {assertTaskCapacity} from './task-capacity.js';
 import {videoCheckpointNames} from './compatibility-video.js';
 import {inventoryReady,inventoryEntries,inventoryCheckpoint,saveInventory,forgetCache} from './cache-inventory.js';
 import path from 'node:path';
@@ -11,8 +12,8 @@ type Owner={id:string;format:string;year:string;bytes:number;fingerprint:string;
 type File={name:string;file:string;bytes:number;stamp:string;owner?:Owner;generated:boolean;unused?:boolean};
 type Group={count:number;bytes:number;cacheBytes:number;thumbnailBytes:number;previewBytes:number;playbackBytes:number};
 const blank=():Group=>({count:0,bytes:0,cacheBytes:0,thumbnailBytes:0,previewBytes:0,playbackBytes:0});
-const generated=(name:string)=>/^(?:[\w-]+-[a-f0-9]{16}\.jpg|preview-[a-f0-9]{64}\.png|playback-[a-f0-9]{64}\.mp4)$/u.test(name);
-const cacheNames=(row:{id:string;fingerprint:string})=>[`${row.id}-${createHash('sha256').update(`${row.id}\0${row.fingerprint}\0${640}x${640}\0${82}`).digest('hex').slice(0,16)}.jpg`,...['full','screen'].map(full=>`preview-${createHash('sha256').update(`${row.id}:${row.fingerprint}:preview-v1:${full}`).digest('hex')}.png`),...['h264-v1','hover-v1'].map(version=>`playback-${createHash('sha256').update(`${row.id}:${row.fingerprint}:${version}`).digest('hex')}.mp4`)];
+const generated=(name:string)=>/^(?:[\w-]+-[a-f0-9]{16}\.jpg|preview-[a-f0-9]{64}\.(?:png|webp)|playback-[a-f0-9]{64}\.mp4)$/u.test(name);
+const cacheNames=(row:{id:string;fingerprint:string})=>[`${row.id}-${createHash('sha256').update(`${row.id}\0${row.fingerprint}\0${640}x${640}\0${82}`).digest('hex').slice(0,16)}.jpg`,...['full','screen'].map(full=>`preview-${createHash('sha256').update(`${row.id}:${row.fingerprint}:preview-v1:${full}`).digest('hex')}.png`),`preview-${createHash('sha256').update(`${row.id}:${row.fingerprint}:preview-network-v1:screen`).digest('hex')}.webp`,...['h264-v1','hover-v1'].map(version=>`playback-${createHash('sha256').update(`${row.id}:${row.fingerprint}:${version}`).digest('hex')}.mp4`)];
 export function cacheInventoryChanged(db:LuminaDatabase){db.prepare("INSERT OR REPLACE INTO settings(key,value_json) VALUES('cache-inventory-revision',?)").run(JSON.stringify(randomUUID()));}
 const fingerprint=(info:{size:number;mtimeMs:number;ino:number})=>`${info.size}:${info.mtimeMs}:${info.ino}`;
 export class StorageCacheManager{
@@ -87,7 +88,7 @@ export class StorageCacheManager{
   const plan=this.plans.get(token);if(!plan||Date.now()-plan.created>600000)throw new Error('清理预览已过期，请重新计算');
   const id=randomUUID(),label=plan.scope.scope==='all'?'全部缓存':plan.scope.scope==='unused'?'无用缓存':`${plan.scope.scope==='format'?'格式':'年份'}：${plan.scope.value}`;
   this.db.transaction(()=>{
-   this.db.prepare("INSERT INTO tasks(id,kind,status,total,payload_json) VALUES(?,'cache-cleanup','running',?,?)").run(id,plan.files.length,JSON.stringify({options:plan.scope,info:{snapshotVersion:1,scopeLabel:label}}));
+   assertTaskCapacity(this.db);this.db.prepare("INSERT INTO tasks(id,kind,status,total,payload_json) VALUES(?,'cache-cleanup','running',?,?)").run(id,plan.files.length,JSON.stringify({options:plan.scope,info:{snapshotVersion:1,scopeLabel:label}}));
    const insert=this.db.prepare('INSERT INTO job_items(task_id,media_id,file_path,size_bytes,fingerprint,ordinal) VALUES(?,?,?,?,?,?)');
    plan.files.forEach((file,index)=>insert.run(id,file.file,file.file,file.bytes,plan.scope.scope==='unused'?JSON.stringify({stamp:file.stamp,ownerId:file.owner?.id??null}):file.stamp,index));
   })();const job={id,kind:'cache-cleanup' as const};this.starts.set(token,job);this.plans.delete(token);if(this.starts.size>50)this.starts.delete(this.starts.keys().next().value!);
@@ -97,7 +98,7 @@ export class StorageCacheManager{
   this.closed=false;if(action==='pause'||action==='cancel'){this.db.prepare('UPDATE tasks SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?').run(action==='pause'?'paused':'cancelled',id);this.notify();return {ok:true};}
   if([...this.active.keys()].some(key=>key!==id))throw new Error('已有缓存清理正在执行，请等待完成');
   if(this.active.has(id))throw new Error('任务正在停止，请稍后再试');
-  if(action==='retry')this.db.prepare("UPDATE job_items SET status='pending',error=NULL WHERE task_id=? AND status='failed'").run(id);
+  assertTaskCapacity(this.db,id);if(action==='retry')this.db.prepare("UPDATE job_items SET status='pending',error=NULL WHERE task_id=? AND status='failed'").run(id);
   this.db.prepare("UPDATE tasks SET status='running',error_message=NULL WHERE id=?").run(id);this.db.prepare("UPDATE tasks SET processed=(SELECT COUNT(*) FROM job_items WHERE task_id=? AND status!='pending') WHERE id=?").run(id,id);this.launch(id);return {ok:true};
  }
  private launch(id:string){
@@ -119,10 +120,11 @@ export class StorageCacheManager{
      if(resolved){if(protectedTrash.has(normalized(resolved))||this.db.prepare('SELECT 1 FROM media WHERE absolute_path=? COLLATE NOCASE LIMIT 1').get(resolved))throw new Error('此路径是媒体原文件，已保留');if(resolved!==row.file)throw new Error('缓存路径已变化，已跳过');const info=await lstat(row.file);if(!info.isFile()||info.isSymbolicLink()||fingerprint(info)!==plannedStamp)throw new Error('缓存已更新，已跳过；可重新计算后清理');if(this.busy({name,file:row.file,bytes:row.bytes,stamp:row.stamp,generated:true}))throw new Error('缓存正在生成，已跳过');await unlink(row.file);forgetCache(this.db,row.file);}
     }catch(reason){const failure=reason as NodeJS.ErrnoException;error=['EBUSY','EPERM','EACCES'].includes(failure.code??'')?'缓存正在使用或没有删除权限，已跳过':failure.message;}
     if(this.closed||!this.db.open)return;
-    this.db.prepare('UPDATE job_items SET status=?,error=? WHERE task_id=? AND media_id=?').run(error?'failed':'completed',error,id,row.id);
-    this.db.prepare("UPDATE tasks SET processed=processed+1,updated_at=CURRENT_TIMESTAMP WHERE id=?").run(id);
+    this.db.transaction(()=>{this.db.prepare('UPDATE job_items SET status=?,error=? WHERE task_id=? AND media_id=?').run(error?'failed':'completed',error,id,row.id);
+    this.db.prepare("UPDATE tasks SET processed=processed+1,updated_at=CURRENT_TIMESTAMP WHERE id=?").run(id);})();
    }
    if(Date.now()-lastNotify>500){this.notify();lastNotify=Date.now();}await yieldTurn();
   }
  }
 }
+

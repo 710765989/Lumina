@@ -2,6 +2,7 @@ import {t,formatMonth} from './i18n';
 import { useEffect, useMemo, type MouseEvent } from 'react';
 import { MediaThumbnail } from './MediaThumbnail';
 import { mediaAnimationProps } from './media-animation';
+import {collapseLivePhotoCompanions,useLivePhotoPairs} from './live-photos';
 
 type Media = { id: string; absolutePath: string; kind: string; hidden: boolean; sizeBytes: number; modifiedAtMs: number; metadata?: Record<string, any> };
 
@@ -18,7 +19,9 @@ type GroupedMediaGridProps = {
 function fileName(filePath: string): string { return filePath.split(/[\\/]/u).pop() ?? filePath; }
 
 export function GroupedMediaGrid({ items, thumbnails, selected, onToggle, onOpen, onContextMenu, onVisible }: GroupedMediaGridProps) {
+  const pairsRevision=useLivePhotoPairs();
   const groups = useMemo(() => {
+    items=collapseLivePhotoCompanions(items);
     const grouped = new Map<string, Media[]>();
     for (const item of items) {
       const date = new Date(item.modifiedAtMs);
@@ -28,7 +31,7 @@ export function GroupedMediaGrid({ items, thumbnails, selected, onToggle, onOpen
       grouped.set(key, group);
     }
     return [...grouped.entries()].map(([label, group]) => ({ label, items: group }));
-  }, [items]);
+  }, [items,pairsRevision]);
 
   useEffect(() => {
     if (items.length) onVisible(items);

@@ -1,3 +1,8 @@
+import {changeMediaAvailability} from '@lumina/storage';
+import {createTag} from '@lumina/storage';
+import {tagOccurrences} from '@lumina/contracts';
+import {validateTagPath,mediaTagAssignments} from '@lumina/storage';
+import {taskQueueCount} from './task-capacity.js';
 import path from 'node:path';
 import { mkdir, stat, readFile, writeFile, copyFile, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
@@ -9,7 +14,7 @@ import { copyExclusive, hashFile } from './file-operations.js';
 import { extractMetadata, nearbyPlace,geographicKey,hasGeographicMetadata,needsGeographicOrganization } from './geography.js';
 import { runFfmpeg } from './thumbnail.js';
 import { imageFeature, similarityAlgorithm } from './similarity.js';
-import { addTagToMedia,removeTagFromMedia,refreshMediaStats,reconcileAllCovers,reconcileCover,tagHierarchy,findTag } from '@lumina/storage';
+import { inheritTagAncestors,addTagToMedia,removeTagFromMedia,refreshMediaStats,reconcileAllCovers,reconcileCover,tagHierarchy,findTag } from '@lumina/storage';
 
 type Start = Extract<OrganizationCommand, { type: 'jobs.start' }>;
 type Item = { fingerprint?:string;id: string; status: 'pending' | 'completed' | 'failed'; error?: string; output?: string; ordinal: number };
@@ -18,24 +23,50 @@ type Payload = { options: Start; geoRunId?: string;context?:FileJobContext;info?
 const fileKinds=['delete','restore','purge','visibility'];
 const escapeXml = (value: string) => value.replace(/[<>&"']/g, (character) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' })[character]!);
 export class OrganizationJobs {
+  readonly queueLimit=3;
+  beforeItem?:(taskId:string,mediaId:string)=>void;
+  afterTask?:(taskId:string)=>void;
   private active = new Set<string>();
   private interruptedSync=new Set<string>();
   suspendWindowsSync(){for(const id of this.active){const row=this.db.prepare("SELECT payload_json AS payload FROM tasks WHERE id=? AND kind='visibility'").get(id) as {payload:string}|undefined;if(row&&JSON.parse(row.payload).options?.syncOnly){this.interruptedSync.add(id);this.db.prepare("UPDATE tasks SET status='paused' WHERE id=? AND status IN('queued','running')").run(id);this.aborts.get(id)?.abort();}}}
-  isActive(id:string){return this.active.has(id);}
+  isActive(id:string){return this.active.has(id)||this.waiting.has(id);}
+  private readonly waiting=new Set<string>();
+  private scheduled=false;
+  private manual(id:string){const row=this.db.prepare('SELECT payload_json AS payload FROM tasks WHERE id=?').get(id) as {payload:string}|undefined;return row&&!JSON.parse(row.payload).options?.syncOnly;}
+  activeCount(except=''){return taskQueueCount(this.db,except);}
+  canStart(except=''){return this.activeCount(except)<this.queueLimit;}
+  private enqueue(id:string){
+    this.waiting.add(id);if(this.scheduled)return;this.scheduled=true;
+    queueMicrotask(()=>{this.scheduled=false;this.drain();});
+  }
+  private drain(){
+    if(!this.db.open){this.waiting.clear();return;}
+    for(const id of this.waiting){
+      const row=this.db.prepare('SELECT status FROM tasks WHERE id=?').get(id) as {status:string}|undefined;
+      if(row?.status!=='queued'){this.waiting.delete(id);continue;}
+      const manual=this.manual(id);
+      if(manual&&[...this.active].some(id=>this.manual(id)))continue;
+      this.waiting.delete(id);
+      void this.run(id).catch(error=>{this.active.delete(id);if(this.db.open){this.db.prepare("UPDATE tasks SET status='failed',error_message=? WHERE id=?").run(error instanceof Error?error.message:'后台任务未完成',id);this.notify();}}).finally(()=>this.drain());
+      if(manual)break;
+    }
+  }
   private aborts=new Map<string,AbortController>();private phases=new Map<string,{phase:string;currentPath:string}>();
-  constructor(private db: LuminaDatabase, private notify: () => void = () => {},private fileAction?:(id:string,options:Start,signal:AbortSignal)=>Promise<void>) {}
+  constructor(private db: LuminaDatabase, private notify: () => void = () => {},private fileAction?:(id:string,options:Start,signal:AbortSignal)=>Promise<void>,private afterFileBatch?:()=>void) {}
   start(options: Start,context?:FileJobContext) {
     if(['duplicates','similar','geo'].includes(options.kind)){
       const scope=(value:Start)=>JSON.stringify([value.kind,value.albumId??null,value.includeHidden??false,value.mediaIds?[...new Set(value.mediaIds)].sort():null]);
       const key=scope(options);
-      for(const id of this.active){const row=this.db.prepare('SELECT payload_json AS payload,status FROM tasks WHERE id=?').get(id) as {payload:string;status:string}|undefined;if(row&&['running','queued'].includes(row.status)){try{if(scope(JSON.parse(row.payload).options)===key)return {id};}catch{/* Ignore legacy tasks. */}}}
+      for(const id of new Set([...this.active,...this.waiting])){const row=this.db.prepare('SELECT payload_json AS payload,status FROM tasks WHERE id=?').get(id) as {payload:string;status:string}|undefined;if(row&&['running','queued'].includes(row.status)){try{if(scope(JSON.parse(row.payload).options)===key)return {id};}catch{/* Ignore legacy tasks. */}}}
     }
     if(options.rootId && options.kind!=='tags')throw new Error('目录范围只适用于标签编辑');
     if(options.rootId){const allowed=new Set(rootMediaIds(this.db,options.rootId));if(options.mediaIds?.some(id=>!allowed.has(id)))throw new Error('媒体不在该目录的标签编辑范围内，请重新选择');}
     if(options.kind==='tags' && options.tagName){const canonical=findTag(this.db,options.tagName);if(canonical)options={...options,tagName:canonical.name};}
+    if(options.kind==='tags'&&options.pathIds&&options.tagAction!=='remove'){const tag=findTag(this.db,options.tagName!);if(!tag)throw new Error('标签不存在');validateTagPath(this.db,tag.id,options.pathIds);}
     if(fileKinds.includes(options.kind) && !options.mediaIds?.length)throw new Error('请选择要处理的媒体');
     if (options.kind === 'export' && !options.directory) throw new Error('请选择导出目录');
     if(options.kind==='tags' && (!options.tagName || !options.mediaIds?.length)) throw new Error('请选择媒体并填写标签名称');
+    if(!options.syncOnly&&!this.canStart())throw new Error(`后台任务队列已满，最多排队 ${this.queueLimit} 个任务`);
     const inputCandidates = options.mediaIds ? options.mediaIds.map((id) => rawMedia(this.db, id)).filter((item): item is OrganizedMedia => !!item)
       : options.albumId ? albumMembers(this.db, options.albumId) : readMediaRows(this.db.prepare(`SELECT ${mediaColumns} FROM media m WHERE ${visibleSql()}`).all());
     const candidates=[...new Map(inputCandidates.map((item)=>[item.id,item])).values()];
@@ -43,7 +74,8 @@ export class OrganizationJobs {
       const visible=this.db.prepare(`SELECT m.id FROM media m WHERE m.id=? AND ${visibleSql('m',Boolean(options.includeHidden)||options.kind==='tags')}`);
       if(candidates.some((item)=>!visible.get(item.id)))throw new Error('隐藏或已删除的媒体不能直接交付');
     }
-    if(options.kind==='tags' && options.tagAction==='remove') {
+    if(options.kind==='tags'&&options.tagAction==='remove'&&options.pathIds){const key=JSON.stringify(options.pathIds),summary=mediaTagAssignments(this.db,candidates.map(item=>item.id)).find(row=>row.key===key);if(summary?.count!==candidates.length)throw new Error('只能批量移除所有选中媒体共有的标签路径');}
+    if(options.kind==='tags' && options.tagAction==='remove'&&!options.pathIds) {
       const owns=this.db.prepare('SELECT 1 FROM media_tags mt JOIN tags t ON t.id=mt.tag_id WHERE mt.media_id=? AND t.name=? COLLATE NOCASE');
       if(candidates.some((item)=>!owns.get(item.id,options.tagName))) throw new Error('只能批量移除所有选中媒体共有的标签');
     }
@@ -54,9 +86,10 @@ export class OrganizationJobs {
     }
     if (options.kind === 'geo' || options.kind === 'similar') selected = candidates.filter((item) => item.kind === 'photo');
     if(options.kind==='geo')selected=selected.filter(item=>needsGeographicOrganization(item));
+    if(options.kind==='tags'&&options.tagAction!=='remove'&&options.resolveTagPath&&!options.pathIds){const tagId=createTag(this.db,options.tagName!),paths=tagOccurrences(tagHierarchy(this.db)).filter(tag=>tag.id===tagId);if(paths.length!==1)throw new Error('请选择具体标签路径，或选择“所有路径”');options={...options,pathIds:paths[0]!.pathIds};}
     const id = randomUUID();
     let tagPath:string|undefined;
-    if(options.kind==='tags' && options.tagName){const canonical=findTag(this.db,options.tagName);tagPath=canonical?tagHierarchy(this.db).find((tag)=>tag.id===canonical.id)?.path:options.tagName;}
+    if(options.kind==='tags' && options.tagName){const canonical=findTag(this.db,options.tagName);tagPath=options.pathIds?options.pathIds.map(id=>(this.db.prepare('SELECT name FROM tags WHERE id=?').get(id) as {name:string}|undefined)?.name??'').join(' > '):canonical?tagOccurrences(tagHierarchy(this.db)).filter(tag=>tag.id===canonical.id).length>1?`${canonical.name}（所有路径）`:tagHierarchy(this.db).find(tag=>tag.id===canonical.id)?.path:options.tagName;}
     const payload: Payload = {options,context,info:{snapshotVersion:1,tagPath,rootPath:options.rootId?(this.db.prepare('SELECT absolute_path AS path FROM library_roots WHERE id=?').get(options.rootId) as {path:string})?.path:undefined,scopeCount:candidates.length,selectedCount:selected.length}};
     this.db.transaction(() => {
       this.db.prepare("INSERT INTO tasks(id,kind,status,total,payload_json) VALUES(?,?,'queued',?,?)").run(id, options.kind, selected.length, JSON.stringify(payload));
@@ -64,7 +97,7 @@ export class OrganizationJobs {
       selected.forEach((item,index)=>insert.run(id,item.id,item.absolutePath,index+1,item.sizeBytes,item.fingerprint));
       if (payload.geoRunId) this.db.prepare("INSERT INTO geo_runs(id,changes_json) VALUES(?,'[]')").run(payload.geoRunId);
     })();
-    void this.run(id); return { id };
+    this.enqueue(id);this.notify();return {id};
   }
   result(id: string,limit = 200,offset = 0) {
     const row = this.db.prepare('SELECT id,kind,status,processed,total,payload_json AS payloadJson,error_message AS error,created_at AS createdAt,updated_at AS updatedAt FROM tasks WHERE id=?').get(id) as any;
@@ -73,7 +106,7 @@ export class OrganizationJobs {
     const items=(this.db.prepare('SELECT media_id AS id,file_path AS path,size_bytes AS sizeBytes,status,error,output FROM job_items WHERE task_id=? ORDER BY ordinal,media_id LIMIT ? OFFSET ?').all(id,limit,offset) as {id:string;path:string;sizeBytes:number;status:string;error:string|null;output:string|null}[]).map((item)=>({...item,fileName:item.path.split(/[\\/]/u).pop()??'',sizeRecorded:payload.info?.snapshotVersion===1 || item.sizeBytes>0}));
     const counts = Object.fromEntries((this.db.prepare('SELECT status,COUNT(*) AS count FROM job_items WHERE task_id=? GROUP BY status').all(id) as { status: string; count: number }[]).map((row) => [row.status,row.count]));
     const bytes=this.db.prepare("SELECT COALESCE(SUM(size_bytes),0) AS totalBytes,COALESCE(SUM(CASE WHEN status='completed' THEN size_bytes ELSE 0 END),0) AS completedBytes FROM job_items WHERE task_id=?").get(id) as {totalBytes:number;completedBytes:number};
-    return { ...task,...bytes,...this.phases.get(id), items,detailTotal:Object.values(counts).reduce((sum,value)=>sum+Number(value),0), counts,info:payload.info, options: payload.options??{}, geoRunId: payload.geoRunId, active: this.active.has(id) };
+    return { ...task,...bytes,...this.phases.get(id), items,detailTotal:Object.values(counts).reduce((sum,value)=>sum+Number(value),0), counts,info:payload.info, options: payload.options??{}, geoRunId: payload.geoRunId, active: this.isActive(id) };
   }
   control(id: string, action: 'pause' | 'resume' | 'cancel' | 'retry') {
     const row = this.db.prepare('SELECT kind,payload_json AS payloadJson,status FROM tasks WHERE id=?').get(id) as any;
@@ -98,15 +131,16 @@ export class OrganizationJobs {
           this.db.prepare('UPDATE tasks SET total=(SELECT COUNT(*) FROM job_items WHERE task_id=?) WHERE id=?').run(id,id);
         }
       })();
-      this.aborts.get(id)?.abort();
+      this.waiting.delete(id);this.aborts.get(id)?.abort();
     }
     else {
       if (this.active.has(id)) throw new Error('任务正在结束当前文件，请稍后恢复');
       const payload: Payload = JSON.parse(row.payloadJson);
+      if(!payload.options?.syncOnly&&!this.canStart(id))throw new Error(`后台任务队列已满，最多排队 ${this.queueLimit} 个任务`);
       if(payload.info?.superseded)throw new Error('此任务已由后续隐藏操作接替，无需恢复');
       if (action === 'retry') this.db.prepare("UPDATE job_items SET status='pending',error=NULL WHERE task_id=? AND status='failed'").run(id);
       this.db.prepare("UPDATE tasks SET status='queued',error_message=NULL,processed=(SELECT COUNT(*) FROM job_items WHERE task_id=? AND status<>'pending') WHERE id=?").run(id, id);
-      void this.run(id);
+      this.enqueue(id);
     }
     this.notify();return {ok:true,status:(this.db.prepare('SELECT status FROM tasks WHERE id=?').get(id) as {status:string}).status,active:this.active.has(id)};
   }
@@ -136,13 +170,14 @@ export class OrganizationJobs {
     if (this.active.has(id)) return; this.active.add(id);
     const row = this.db.prepare('SELECT payload_json AS payloadJson FROM tasks WHERE id=?').get(id) as any;
     const payload: Payload = JSON.parse(row.payloadJson);
-    this.db.prepare("UPDATE tasks SET status='running' WHERE id=?").run(id);const abort=new AbortController();this.aborts.set(id,abort);const keepers=new Map(payload.context?.keepers?.flatMap((group)=>group.removeIds.map((id)=>[id,group.keep] as const)));const verified=new Set<string>();let lastNotify=Date.now();let tagVisibilityChanged=false;
+    this.db.prepare("UPDATE tasks SET status='running' WHERE id=?").run(id);const abort=new AbortController();this.aborts.set(id,abort);const keepers=new Map(payload.context?.keepers?.flatMap((group)=>group.removeIds.map((id)=>[id,group.keep] as const)));const verified=new Set<string>();let lastNotify=Date.now();
     try {
       while (true) {
         const item = this.db.prepare("SELECT media_id AS id,status,error,output,ordinal,fingerprint FROM job_items WHERE task_id=? AND status='pending' ORDER BY ordinal LIMIT 1").get(id) as Item | undefined;
         if (!item) break;
         const state = this.db.prepare('SELECT status FROM tasks WHERE id=?').get(id) as { status: string };
         if (state.status !== 'running') break;
+        try{this.beforeItem?.(id,item.id);}catch(error){this.db.prepare("UPDATE tasks SET status='paused',error_message=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").run(error instanceof Error?error.message:'任务权限已变化',id);break;}
         try {
           const media = rawMedia(this.db, item.id); if (!media) throw new Error('媒体已不在图库中');
           if(!fileKinds.includes(payload.options.kind)){if(payload.options.kind==='tags' && payload.options.rootId){if(!rootContainsMedia(this.db,payload.options.rootId,item.id))throw new Error('媒体已离开该目录或移入回收站');}else if(!this.db.prepare(`SELECT m.id FROM media m WHERE m.id=? AND ${visibleSql('m',Boolean(payload.options.includeHidden)||payload.options.kind==='tags')}`).get(item.id))throw new Error('媒体已隐藏或移入回收站');}
@@ -156,8 +191,7 @@ export class OrganizationJobs {
             this.phases.set(id,{phase:payload.options.kind==='delete'?(payload.options.deleteMode==='software'?'移入软件回收站':payload.options.deleteMode==='system'?'移入Windows回收站':'永久删除'):payload.options.kind==='restore'?'还原文件':payload.options.kind==='visibility'?'更新隐藏状态':'清理回收站',currentPath:media.absolutePath});
             if(!this.fileAction)throw new Error('后台文件操作未配置');await this.fileAction(item.id,payload.options,abort.signal);if(this.interruptedSync.has(id))return;if(abort.signal.aborted)break;
           } else if(payload.options.kind==='tags') {
-            this.db.transaction(()=>{if(payload.options.tagAction==='remove')removeTagFromMedia(this.db,media.id,payload.options.tagName!);else addTagToMedia(this.db,media.id,payload.options.tagName!);})();
-            if(!this.db.prepare(`SELECT m.id FROM media m WHERE m.id=? AND ${visibleSql()}`).get(media.id))tagVisibilityChanged=true;
+            changeMediaAvailability(this.db,media.id,()=>{if(payload.options.tagAction==='remove')removeTagFromMedia(this.db,media.id,payload.options.tagName!,payload.options.pathIds,payload.options.tagBranch);else addTagToMedia(this.db,media.id,payload.options.tagName!,payload.options.pathIds,payload.options.replaceLegacy);});
           } else if (payload.options.kind === 'duplicates') {
             const before = await stat(media.absolutePath);
             if(before.size!==media.sizeBytes||Math.abs(before.mtimeMs-media.modifiedAtMs)>1)throw new Error('文件已变化，请重新扫描后重试');
@@ -188,20 +222,20 @@ export class OrganizationJobs {
           this.db.prepare('UPDATE job_items SET status=?,error=?,output=? WHERE task_id=? AND media_id=?').run(item.status,item.error ?? null,item.output ?? null,id,item.id);
           this.db.prepare('UPDATE tasks SET processed=processed+1,updated_at=CURRENT_TIMESTAMP WHERE id=?').run(id);
         })();
-        if(Date.now()-lastNotify>700){lastNotify=Date.now();if(fileKinds.includes(payload.options.kind)&&payload.options.kind!=='visibility')refreshMediaStats(this.db);this.notify();}
+        if(Date.now()-lastNotify>700){lastNotify=Date.now();this.notify();}
         // A zero-delay Windows timer can cost a full timer tick per file. The
         // attribute helper already yields for I/O; setImmediate keeps controls
         // responsive without adding that artificial delay to every attribute.
         if(payload.options.kind==='geo') {if(item.ordinal%8===0)await new Promise<void>(resolve=>setImmediate(resolve));}
-        else if(payload.options.kind==='visibility'&&payload.options.syncOnly)await new Promise<void>(resolve=>setImmediate(resolve));
-        else await new Promise((resolve) => setTimeout(resolve, 0));
+        else if(fileKinds.includes(payload.options.kind))await new Promise<void>(resolve=>setImmediate(resolve));
+        else await new Promise<void>(resolve=>setImmediate(resolve));
       }
       const state = this.db.prepare('SELECT status FROM tasks WHERE id=?').get(id) as { status: string };
       if (state.status === 'running') {
         const failed = Number((this.db.prepare("SELECT COUNT(*) AS count FROM job_items WHERE task_id=? AND status='failed'").get(id) as { count: number }).count);
         this.db.prepare('UPDATE tasks SET status=?,error_message=?,updated_at=CURRENT_TIMESTAMP WHERE id=?').run(failed ? 'failed' : 'completed', failed ? `${failed} 项失败；重试只处理失败项` : null, id);
       }
-    } finally { this.aborts.delete(id);this.phases.delete(id);if(this.interruptedSync.delete(id)){this.active.delete(id);return;}if(fileKinds.includes(payload.options.kind)&&payload.options.kind!=='visibility'){refreshMediaStats(this.db);reconcileAllCovers(this.db);}else if(payload.options.kind==='tags'){if(tagVisibilityChanged)refreshMediaStats(this.db);for(const row of this.db.prepare('SELECT id FROM albums WHERE manual_cover_media_id IN(SELECT media_id FROM job_items WHERE task_id=?)').all(id) as {id:string}[])reconcileCover(this.db,row.id);} this.active.delete(id); this.notify(); }
+    } finally { this.aborts.delete(id);this.phases.delete(id);if(this.interruptedSync.delete(id)){this.active.delete(id);return;}if(fileKinds.includes(payload.options.kind)&&payload.options.kind!=='visibility'){this.afterFileBatch?.();refreshMediaStats(this.db);reconcileAllCovers(this.db);}else if(payload.options.kind==='tags'){for(const row of this.db.prepare('SELECT id FROM albums WHERE manual_cover_media_id IN(SELECT media_id FROM job_items WHERE task_id=?)').all(id) as {id:string}[])reconcileCover(this.db,row.id);} this.active.delete(id);this.afterTask?.(id); this.notify(); }
   }
   private async geocode(media: OrganizedMedia) {
     if(!needsGeographicOrganization(media))return;
@@ -261,6 +295,7 @@ export class OrganizationJobs {
         for (const key of Object.keys(change.applied)) if (JSON.stringify(media.metadata[key]) === JSON.stringify(change.applied[key])) restore[key] = change.previous[key] ?? null;
         updateMetadata(this.db, change.id, restore);
         for (const tagId of change.tagIds) this.db.prepare('DELETE FROM media_tags WHERE media_id=? AND tag_id=? AND EXISTS(SELECT 1 FROM media_tag_origins o WHERE o.media_id=? AND o.tag_id=? AND o.source=?)').run(change.id, tagId,change.id,tagId,id);
+        const removedPaths=this.db.prepare('DELETE FROM media_tag_paths WHERE media_id=? AND source=?').run(change.id,id);if(removedPaths.changes)inheritTagAncestors(this.db,change.id);
         for (const albumId of change.albumIds) this.db.prepare("DELETE FROM albums WHERE id=? AND EXISTS(SELECT 1 FROM smart_albums WHERE album_id=? AND source='geo')").run(albumId, albumId);
       }
       this.db.prepare("DELETE FROM tags WHERE id IN(SELECT tag_id FROM tag_options WHERE source='geo') AND NOT EXISTS(SELECT 1 FROM media_tags WHERE tag_id=tags.id) AND NOT EXISTS(SELECT 1 FROM smart_albums s,json_each(s.rule_json,'$.tags') j WHERE j.value=tags.id)").run();
@@ -268,3 +303,5 @@ export class OrganizationJobs {
     })();
   }
 }
+
+

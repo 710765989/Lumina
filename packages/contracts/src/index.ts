@@ -43,3 +43,20 @@ export * from './japanese-text.js';
 export * from './tag-graph.js';
 export * from './user-error.js';
 export * from './tag-colors.js';
+export * from './data-protection.js';
+export * from './security.js';
+
+export * from './login-records.js';
+
+export * from './m3-security.js';
+
+export * from './security-messages.js';
+
+export * from './library-change.js';
+
+export * from './user4-diagnostics.js';
+
+export * from './album-access.js';
+
+export * from './tag-path.js';
+export * from './lan.js';

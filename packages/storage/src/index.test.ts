@@ -28,6 +28,21 @@ let db: LuminaDatabase | undefined;
 afterEach(() => { if (db) closeDatabase(db); db = undefined; });
 
 describe('storage bootstrap', () => {
+  it('indexes file identities and vault restore paths used by repeated scan lookups',()=>{
+    db=openDatabase(':memory:');
+    const identity=db.prepare('EXPLAIN QUERY PLAN SELECT media_id FROM media_details WHERE file_identity=?').all('1:2') as {detail:string}[];
+    const vault=db.prepare('EXPLAIN QUERY PLAN SELECT 1 FROM vault_items WHERE source_path_hash=? OR restore_path_hash=?').all('hash','hash') as {detail:string}[];
+    expect(identity.some(row=>row.detail.includes('idx_media_details_identity'))).toBe(true);expect(vault.some(row=>row.detail.includes('idx_vault_restore_path'))).toBe(true);expect(vault.some(row=>row.detail==='SCAN vault_items')).toBe(false);
+  });
+  it('reads only a media tag family, deduplicates multiple parents and retains aliases after hierarchy changes',()=>{
+    db=openDatabase(':memory:');
+    db.prepare("INSERT INTO media(id,absolute_path,kind,size_bytes,modified_at_ms,fingerprint) VALUES('one','C:/tags.jpg','photo',1,1,'one')").run();
+    for(const [id,name] of [['root','祖先'],['a','父甲'],['b','父乙'],['leaf','子标签'],['other','无关']])db.prepare('INSERT INTO tags(id,name,english_name) VALUES(?,?,?)').run(id,name,id+'-alias');
+    for(const [parent,child] of [['root','a'],['root','b'],['a','leaf'],['b','leaf']])db.prepare('INSERT INTO tag_edges(parent_id,child_id) VALUES(?,?)').run(parent,child);
+    db.prepare("INSERT INTO media_tags(media_id,tag_id) VALUES('one','leaf')").run();
+    expect(listMediaTags(db,'one').map(row=>row.id).sort()).toEqual(['a','b','leaf','root']);expect(listMediaTags(db,'one').find(row=>row.id==='leaf')?.englishName).toBe('leaf-alias');
+    db.prepare("DELETE FROM tag_edges WHERE parent_id='b' AND child_id='leaf'").run();expect(listMediaTags(db,'one').map(row=>row.id).sort()).toEqual(['a','leaf','root']);expect(listMediaTags(db,'missing')).toEqual([]);
+  });
   it('enables WAL, foreign keys, and creates user-data tables', () => {
     db = openDatabase(':memory:');
     expect(db.pragma('journal_mode', { simple: true })).toBe('memory');
@@ -125,4 +140,8 @@ describe('storage bootstrap', () => {
     expect(listLibraryRoots(db)).toHaveLength(0);
     expect(db.prepare('SELECT COUNT(*) AS count FROM media').get()).toEqual({ count: 0 });
   });
+});
+
+it('uses media-id indexes for album membership and cover references during media deletion',()=>{
+ db=openDatabase(':memory:');for(const sql of ['SELECT album_id FROM album_media WHERE media_id=?','SELECT id FROM albums WHERE manual_cover_media_id=?']){const plan=db.prepare('EXPLAIN QUERY PLAN '+sql).all('target') as {detail:string}[];expect(plan.some(row=>/SEARCH.+USING (?:COVERING )?INDEX/u.test(row.detail))).toBe(true);expect(plan.some(row=>/SCAN/u.test(row.detail))).toBe(false);}
 });

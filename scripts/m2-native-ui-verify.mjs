@@ -24,7 +24,7 @@ try {
   await page.locator('.viewer-controls select').first().selectOption('1.5');assert.equal(await page.locator('video').evaluate((video)=>video.playbackRate),1.5);
   await page.keyboard.press('Escape');
   console.log('CHECK generated compatibility video and video thumbnails');
-  const before=await readFile(avi.absolutePath);await page.locator('.media-card').filter({hasText:'fallback.avi'}).dblclick();
+  const before=await readFile(avi.absolutePath);await page.locator('.media-card').filter({hasText:'fallback.avi'}).dblclick();await page.getByRole('button',{name:'生成兼容视频',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('video')?.src.includes('lumina-media://playback/')); 
   await page.waitForFunction(()=>document.querySelector('video')?.readyState>=2,{},{timeout:60000});assert.deepEqual(await readFile(avi.absolutePath),before);
   await page.screenshot({path:path.join(qaRoot,'video.png')});await page.keyboard.press('Escape');

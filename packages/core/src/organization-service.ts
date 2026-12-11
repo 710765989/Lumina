@@ -1,3 +1,7 @@
+import {mediaTagAssignments,tagFilterSql} from '@lumina/storage';
+import {mediaAlbumReferences,revealAlbumMedia} from '@lumina/storage';
+import {directoryHiddenSql,albumHiddenSql} from '@lumina/storage';
+import {tagCatalog,setTagCatalogHidden} from '@lumina/storage';
 import {CompatibilityVideos} from './compatibility-video.js';
 import {HoverVideoPreviews} from './hover-video.js';
 import {saveAlbumFolder,removeAlbumItems,undoAlbumRemoval} from '@lumina/storage';
@@ -42,12 +46,12 @@ export class OrganizationService {
   isTaskActive(id:string){return this.jobs.isActive(id) || this.compatibility.isActive(id) || this.storage.isActive(id);}
   constructor(private db: LuminaDatabase, private cacheRoot?: string, private notify: () => void = () => {}, systemTrash?: (file: string) => Promise<void>,private visibilityAction?:(id:string,hidden:boolean,tagIds?:string[],syncOnly?:boolean,signal?:AbortSignal)=>Promise<unknown>,thumbnailBusy:(id:string)=>boolean=()=>false) {
     this.compatibility=new CompatibilityVideos(db,id=>this.filePath(id),notify);
-    this.storage=new StorageCacheManager(db,cacheRoot,notify,file=>{const thumb=/^(.+)-[a-f0-9]{16}\.jpg$/u.exec(file.name);return Boolean(thumb&&thumbnailBusy(thumb[1]!)) || file.name.startsWith('preview-')&&this.previews.has(file.name.slice(8,-4)) || this.compatibility.busy(file.name);});
+    this.storage=new StorageCacheManager(db,cacheRoot,notify,file=>{const thumb=/^(.+)-[a-f0-9]{16}\.jpg$/u.exec(file.name);return Boolean(thumb&&thumbnailBusy(thumb[1]!)) || file.name.startsWith('preview-')&&this.previews.has(file.name.slice(8).replace(/\.[^.]+$/u,'')) || this.compatibility.busy(file.name);});
     this.cacheCleanup=new MediaCacheCleanup(db,cacheRoot);
     this.recycle = new RecycleBin(db, systemTrash,media=>this.cacheCleanup.enqueue(media)); this.jobs = new OrganizationJobs(db, notify,async(id,options,signal)=>{
-      const outcomes=await this.recycle.batch([id],async()=>{if(options.kind==='delete'){if(options.deleteMode==='software')await this.recycle.put(id,signal);else await this.recycle.purge(id,options.deleteMode,signal);}else if(options.kind==='restore')await this.recycle.restore(id,options.directory,signal);else if(options.kind==='purge')await this.recycle.purge(id,'permanent',signal);else {if(!this.visibilityAction)throw new Error('隐藏操作未配置');signal.throwIfAborted();await this.visibilityAction(id,options.hidden,options.unhideTags?.[id],options.syncOnly,signal);}},false);
+      const outcomes=await this.recycle.batch([id],async()=>{if(options.kind==='delete'){if(options.deleteMode==='software')await this.recycle.put(id,signal,Boolean(options.cleanup));else await this.recycle.purge(id,options.deleteMode,signal);}else if(options.kind==='restore')await this.recycle.restore(id,options.directory,signal);else if(options.kind==='purge')await this.recycle.purge(id,'permanent',signal);else {if(!this.visibilityAction)throw new Error('隐藏操作未配置');signal.throwIfAborted();await this.visibilityAction(id,options.hidden,options.unhideTags?.[id],options.syncOnly,signal);}},false,true);
       if(!outcomes[0]?.ok)throw new Error(outcomes[0]?.error??'文件处理失败');
-    });
+    },()=>this.recycle.flushIndex());
   }
   setCacheRoot(root:string){this.cacheRoot=root;this.storage.setRoot(root);this.cacheCleanup.setRoot(root);}
   async handle(command: OrganizationCommand): Promise<unknown> {
@@ -71,20 +75,23 @@ export class OrganizationService {
       case 'albums.candidates': {
         return albumCandidates(this.db,command.id,command.query,command.limit,command.offset,command.rule);
       }
+      case 'tags.setPrivacy':{this.db.transaction(()=>{changeTagVisibility(this.db,command.id,()=>{if(!this.db.prepare('SELECT 1 FROM tags WHERE id=?').get(command.id))throw new Error('标签不存在');this.db.prepare('INSERT INTO tag_options(tag_id,blocked) VALUES(?,?) ON CONFLICT(tag_id) DO UPDATE SET blocked=excluded.blocked').run(command.id,Number(command.hidden));if(!command.hidden)this.db.prepare('DELETE FROM tag_visibility_exceptions WHERE tag_id=?').run(command.id);});setTagCatalogHidden(this.db,command.id,command.catalogHidden);})();this.notify();return {ok:true};}
+      case 'tags.setCatalogHidden': {setTagCatalogHidden(this.db,command.id,command.hidden);this.notify();return {ok:true};}
       case 'tags.options': {
         if (!this.db.prepare('SELECT id FROM tags WHERE id=?').get(command.id)) throw new Error('标签不存在');
         const aliases = [...new Set(command.aliases.map((alias) => alias.trim()).filter(Boolean))];
         const all = tagDetails(this.db);
         if (aliases.some((alias) => all.some((tag) => tag.id !== command.id && (tag.name.toLocaleLowerCase() === alias.toLocaleLowerCase() || tag.aliases.some((name: string) => name.toLocaleLowerCase() === alias.toLocaleLowerCase()))))) throw new Error('别名与其他标签或别名重复');
-        changeTagVisibility(this.db,command.id,()=>{this.db.prepare(`INSERT INTO tag_options(tag_id,color,group_name,aliases_json,blocked) VALUES(?,?,?,?,?)
+        this.db.transaction(()=>{changeTagVisibility(this.db,command.id,()=>{this.db.prepare(`INSERT INTO tag_options(tag_id,color,group_name,aliases_json,blocked) VALUES(?,?,?,?,?)
           ON CONFLICT(tag_id) DO UPDATE SET color=excluded.color,group_name=excluded.group_name,aliases_json=excluded.aliases_json,blocked=excluded.blocked`).run(command.id, command.color, command.group, JSON.stringify(aliases), command.blocked ? 1 : 0);
         if(!command.blocked)this.db.prepare('DELETE FROM tag_visibility_exceptions WHERE tag_id=?').run(command.id);
-        });this.notify();return {ok:true};
+        });if(command.catalogHidden!==undefined)setTagCatalogHidden(this.db,command.id,command.catalogHidden);})();this.notify();return {ok:true};
       }
       case 'tags.visibilityPreview': {
         const tag=tagDetails(this.db).find((tag)=>tag.id===command.id);if(!tag)throw new Error('标签不存在');
-        const total=(this.db.prepare(`SELECT COUNT(DISTINCT m.id) AS count FROM media m JOIN media_tags mt ON mt.media_id=m.id JOIN (${tagFamilySql}) family ON family.id=mt.tag_id WHERE family.ancestor=? AND ${visibleSql('m',true)}`).get(command.id) as {count:number}).count;
-        const visible=(this.db.prepare(`SELECT COUNT(DISTINCT m.id) AS count FROM media m JOIN media_tags mt ON mt.media_id=m.id JOIN (${tagFamilySql}) family ON family.id=mt.tag_id WHERE family.ancestor=? AND ${visibleSql()}`).get(command.id) as {count:number}).count;
+        const match=tagFilterSql({tagId:command.id});
+        const total=(this.db.prepare(`SELECT COUNT(DISTINCT m.id) AS count FROM media m WHERE ${match.where} AND ${visibleSql('m',true)}`).get(...match.parameters) as {count:number}).count;
+        const visible=(this.db.prepare(`SELECT COUNT(DISTINCT m.id) AS count FROM media m WHERE ${match.where} AND ${visibleSql()}`).get(...match.parameters) as {count:number}).count;
         return {name:tag.name,total,visible,hidden:tag.blocked};
       }
       case 'tags.setHidden': {
@@ -112,7 +119,7 @@ export class OrganizationService {
       case 'tags.configureSearch': this.db.prepare("INSERT INTO settings(key,value_json) VALUES('tag-search-order',?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json").run(JSON.stringify(command.order));this.notify();return {ok:true};
       case 'tags.recent': {
         const row=this.db.prepare("SELECT value_json FROM settings WHERE key='recent-tags'").get() as {value_json:string}|undefined;
-        const recent:string[]=row?JSON.parse(row.value_json):[];const all=tagDetails(this.db).filter(tag=>!tag.directory);const byId=new Map(all.map((tag)=>[tag.id,tag]));
+        const recent:string[]=row?JSON.parse(row.value_json):[];const all=tagCatalog(this.db).filter(tag=>!tag.directory);const byId=new Map(all.map((tag)=>[tag.id,tag]));
         const selected=recent.flatMap((id)=>byId.has(id)?[byId.get(id)!]:[]).slice(0,10);if(selected.length>=10)return selected;
         const used=this.db.prepare('SELECT 1 FROM media_tags WHERE tag_id=? LIMIT 1');return [...selected,...all.filter((tag)=>!recent.includes(tag.id) && used.get(tag.id))].slice(0,10);
       }
@@ -123,7 +130,9 @@ export class OrganizationService {
       case 'tasks.page': return taskPage(this.db,command.limit,command.offset,command.filter);
       case 'tags.merge': { const result = mergeTags(this.db, command.sourceId, command.targetId, command.revision); refreshMediaStats(this.db); this.notify(); return result; }
       case 'hidden.list': return readMediaRows(this.db.prepare(`SELECT ${mediaColumns} FROM media m WHERE ${visibleSql('m', true)}
-        AND (EXISTS(SELECT 1 FROM hidden_media h WHERE h.media_id=m.id) OR ${tagHiddenSql()}) ORDER BY m.modified_at_ms DESC,m.id LIMIT ? OFFSET ?`).all(command.limit, command.offset));
+        AND (EXISTS(SELECT 1 FROM hidden_media h WHERE h.media_id=m.id) OR ${tagHiddenSql()} OR ${albumHiddenSql()} OR ${directoryHiddenSql()}) ORDER BY m.modified_at_ms DESC,m.id LIMIT ? OFFSET ?`).all(command.limit, command.offset));
+      case 'media.albums': return mediaAlbumReferences(this.db,command.id);
+      case 'albums.reveal': return revealAlbumMedia(this.db,command.id,command.mediaId,command);
       case 'media.details': {
         const media = rawMedia(this.db, command.id); if (!media) throw new Error('媒体不存在');
         let detail = media.metadata;
@@ -139,10 +148,7 @@ export class OrganizationService {
         if(metadata.format==='png' && bytes.subarray(1,4).toString()==='PNG')for(let offset=8;offset+12<=bytes.length;){const length=bytes.readUInt32BE(offset);if(offset+length+12>bytes.length)break;if(bytes.toString('ascii',offset+4,offset+8)==='acTL' && length>=8){frames=bytes.readUInt32BE(offset+8);break;}offset+=length+12;}
         const result={animated:frames>1 && ['gif','webp','png'].includes(metadata.format??''),format:metadata.format,frames,width:metadata.width,height:metadata.pageHeight??metadata.height};updateMetadata(this.db,command.id,{...result,animationVersion:3});return result;
       }
-      case 'media.tagSummary': {
-        const ids=[...new Set(command.mediaIds)];
-        return this.db.prepare(`SELECT t.id,t.name,t.english_name AS englishName,COUNT(DISTINCT mt.media_id) AS count FROM tags t JOIN media_tags mt ON mt.tag_id=t.id WHERE mt.media_id IN (${ids.map(()=>'?').join(',')}) GROUP BY t.id ORDER BY t.name`).all(...ids);
-      }
+      case 'media.tagSummary': return mediaTagAssignments(this.db,command.mediaIds);
       case 'media.delivery': {
         const media = [...new Set(command.mediaIds)].map((id) => {
           const row = this.db.prepare(`SELECT m.id FROM media m WHERE m.id=? AND ${visibleSql('m',command.includeHidden)}`).get(id);
@@ -160,8 +166,9 @@ export class OrganizationService {
         // Small originals already fit the screen preview; full view reuses it.
         const width=Number(media.metadata.width),height=Number(media.metadata.height);
         const fullSize=command.fullSize&&!(width>0&&height>0&&Math.max(width,height)<=4096);
-        const key=createHash('sha256').update(`${media.id}:${media.fingerprint}:preview-v1:${fullSize?'full':'screen'}`).digest('hex');
-        const root=this.cacheRoot,target=path.join(root,`preview-${key}.png`);
+        const network=command.network&&!command.fullSize;
+        const key=createHash('sha256').update(network?`${media.id}:${media.fingerprint}:preview-network-v1:screen`:`${media.id}:${media.fingerprint}:preview-v1:${fullSize?'full':'screen'}`).digest('hex');
+        const root=this.cacheRoot,target=path.join(root,`preview-${key}.${network?'webp':'png'}`);
         const valid=()=>this.db.open&&rawMedia(this.db,media.id)?.fingerprint===media.fingerprint;
         registerMediaCache(this.db,media.id,target);
         const pending=this.previews.get(key);if(pending)return pending;
@@ -183,8 +190,15 @@ export class OrganizationService {
                 return {cachePath:target};
               }
             }catch(error){if(['EACCES','EPERM','EBUSY'].includes((error as NodeJS.ErrnoException).code??''))throw error;}
-            let pipeline=sharp(this.filePath(media.id)).rotate();if(!fullSize)pipeline=pipeline.resize({width:4096,height:4096,fit:'inside',withoutEnlargement:true});
-            await pipeline.toColourspace('srgb').png().toFile(temporary);
+            let source=this.filePath(media.id);
+            if(network){
+              // Reuse a prepared PC screen preview when available; otherwise
+              // decode the source once, without first producing a large PNG.
+              const pcKey=createHash('sha256').update(`${media.id}:${media.fingerprint}:preview-v1:screen`).digest('hex'),pcPreview=path.join(root,`preview-${pcKey}.png`);
+              try{if((await stat(pcPreview)).size>0)source=pcPreview;}catch{}
+            }
+            let pipeline=sharp(source).rotate();if(!fullSize)pipeline=pipeline.resize({width:network?2048:4096,height:network?2048:4096,fit:'inside',withoutEnlargement:true});
+            pipeline=pipeline.toColourspace('srgb');await (network?pipeline.webp({quality:88,effort:3}):pipeline.png()).toFile(temporary);
             if(!valid())throw new Error('媒体已移除或更新，未保留过期预览');
             await rename(temporary,target);
             if(!valid()){await unlink(target).catch(()=>{});throw new Error('媒体已移除或更新，未保留过期预览');}
@@ -311,3 +325,4 @@ export class OrganizationService {
     return entry?.state === 'stored' ? entry.stored_path : media.absolutePath;
   }
 }
+

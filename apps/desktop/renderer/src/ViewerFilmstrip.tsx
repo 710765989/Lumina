@@ -41,11 +41,14 @@ export function ViewerFilmstrip({ids,item,known,stripRef,onSelect,includeHidden=
     let valid=true;setFailed(false);
     const wanted=ids.slice(first,last),available=new Map([...known,item].map(media=>[media.id,media]));
     for(const id of wanted){const media=available.get(id);if(media)cache.current.set(id,media);}
+    // Show already-known records immediately, rather than waiting for unrelated missing rows.
+    const keep=new Set(wanted);for(const id of cache.current.keys())if(!keep.has(id))cache.current.delete(id);
+    setRecords(new Map(cache.current));
     const missing=wanted.filter(id=>!cache.current.has(id));
     void (async()=>{
       for(let at=0;at<missing.length;at+=31){
         const rows:Media[]=await window.lumina.command({type:'media.playbackItems',includeHidden,mediaIds:missing.slice(at,at+31)});
-        if(!valid)return;for(const row of rows)cache.current.set(row.id,row);
+        if(!valid)return;for(const row of rows)cache.current.set(row.id,row);setRecords(new Map(cache.current));
       }
       if(!valid)return;
       // Scrolling a very large collection keeps memory and decoded thumbnails bounded.

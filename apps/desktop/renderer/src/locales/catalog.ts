@@ -1,5 +1,36 @@
 // Bundled UI translations. Keys are source Chinese, {n} values are never translated.
 export const catalog: Record<string, readonly [string,string]> = {
+ "使用 HTTPS 加密连接":["Use encrypted HTTPS connections", "HTTPS暗号化接続を使用"],
+ "首次使用时，手机需要安装并信任本机证书。请先关闭服务再切换连接方式。":["On first use, install and trust this computer’s certificate on your phone. Stop the service before changing connection type.", "初回はスマートフォンにこのPCの証明書をインストールして信頼してください。接続方式を変更する前にサービスを停止してください。"],
+ "手机 HTTPS 设置":["Phone HTTPS setup", "スマートフォンのHTTPS設定"],
+ "在手机打开下方设置地址，下载证书并按指引安装。该 HTTP 地址仅提供公开证书与说明，不提供登录或图库。":["Open the setup address below on your phone, download the certificate and follow the instructions. This HTTP address serves only the public certificate and instructions, with no sign-in or library access.", "スマートフォンで下記の設定アドレスを開き、証明書をダウンロードして手順に従ってください。このHTTPアドレスでは公開証明書と説明のみ提供し、ログインやライブラリは扱いません。"],
+ "CA 证书 SHA-256 指纹":["CA certificate SHA-256 fingerprint", "CA証明書のSHA-256指紋"],
+ "信任前请核对手机与此处指纹一致。私钥仅保留在电脑上，不会随证书导出。":["Before trusting, check that the phone’s fingerprint matches this value. Private keys stay on the computer and are never exported with the certificate.", "信頼する前にスマートフォンの指紋がこの値と一致することを確認してください。秘密鍵はPCに保存され、証明書と一緒にエクスポートされません。"],
+ "电脑 IP 变化后重新开启服务会更新服务证书，手机已信任的根证书继续使用。":["After the computer IP changes, restart the service to update its certificate. Your phone can keep trusting the same root certificate.", "PCのIP変更後にサービスを再開するとサーバー証明書が更新されます。スマートフォンでは同じルート証明書を引き続き信頼できます。"],
+ "导出手机信任证书":["Export phone trust certificate", "スマートフォン用証明書をエクスポート"],
+ "请先关闭局域网查看，再更改网络地址、端口或 HTTPS":["Stop LAN viewing before changing the address, port or HTTPS.", "アドレス、ポート、HTTPSを変更する前にLAN閲覧を停止してください。"],
+ "请先开启 HTTPS 局域网查看":["Enable HTTPS LAN viewing first.", "先にHTTPSのLAN閲覧を有効にしてください。"],
+ "无法保护或读取 HTTPS 私钥，请使用创建证书时的 Windows 账号":["Cannot protect or read the HTTPS private key. Use the Windows account that created it.", "HTTPS秘密鍵を保護または読み込めません。証明書を作成したWindowsアカウントを使用してください。"],
+ "HTTPS 证书文件无效，请保留文件并检查证书设置":["Invalid HTTPS certificate file. Keep the file and check certificate settings.", "HTTPS証明書ファイルが無効です。ファイルを保持し、証明書設定を確認してください。"],
+ "HTTPS 证书或私钥无法读取，请使用原 Windows 账号并检查证书文件":["Cannot read the HTTPS certificate or private key. Use the original Windows account and check the certificate file.", "HTTPS証明書または秘密鍵を読み込めません。元のWindowsアカウントで証明書ファイルを確認してください。"],
+ "HTTPS 服务证书或私钥无效，请检查证书文件":["Invalid HTTPS server certificate or private key. Check certificate files.", "HTTPSサーバー証明書または秘密鍵が無効です。証明書ファイルを確認してください。"],
+ "展开 {0}":["Expand {0}", "{0}を展開"],
+ "收起 {0}":["Collapse {0}", "{0}を折りたたむ"],
+ "任务历史":["Task history", "タスク履歴"],
+
+ "本次选择会被记住，可在“常规 → 窗口与后台运行”中修改。":["Your choice will be saved. Change it under General → Window and background behavior.", "選択は保存され、「一般 → ウィンドウとバックグラウンド動作」で変更できます。"],
+ "隐藏到系统托盘后，局域网查看和后台任务继续运行。退出软件会停止局域网服务。":["LAN viewing and background tasks keep running in the system tray. Quitting stops the LAN service.", "システムトレイに格納するとLAN閲覧とバックグラウンドタスクは継続します。終了するとLANサービスが停止します。"],
+ "关闭窗口后如何运行？":["What should happen when you close the window?", "ウィンドウを閉じた後の動作を選択してください"],
+ "关闭 Lumina":["Close Lumina", "Luminaを閉じる"],
+  "点击右下角 Lumina 图标可恢复窗口；右键托盘图标可退出软件。退出后手机将无法连接。": ["Click the Lumina tray icon to restore the window, or right-click it to quit. Phones cannot connect after quitting.", "トレイのLuminaアイコンをクリックすると画面が戻ります。右クリックで終了できます。終了後はスマートフォンから接続できません。"],
+  "退出软件": ["Quit Lumina", "Luminaを終了"],
+  "隐藏到系统托盘": ["Hide to system tray", "システムトレイに格納"],
+  "每次询问": ["Ask each time", "毎回確認する"],
+  "点击窗口关闭按钮": ["When closing the window", "ウィンドウを閉じるとき"],
+  "隐藏到系统托盘时保持局域网查看和后台任务运行，暂停界面轮询及媒体预览。": ["Keep LAN viewing and background tasks running in the system tray while pausing interface polling and media previews.", "システムトレイに格納するとLAN閲覧とバックグラウンドタスクを継続し、画面の定期更新とメディアプレビューを停止します。"],
+  "窗口与后台运行": ["Window and background behavior", "ウィンドウとバックグラウンド動作"],
+  "搜索子相册": ["Search subalbums","子アルバムを検索"],
+  "搜索子相册名称或描述…": ["Search subalbum names or descriptions…","子アルバム名や説明を検索…"],
   "相册路径": [
     "Album path",
     "アルバムのパス"
@@ -4295,5 +4326,22 @@ export const catalog: Record<string, readonly [string,string]> = {
   "{0}\n文件大小：{1}": [
     "{0}\nFile size: {1}",
     "{0}\nファイルサイズ：{1}"
-  ]
+  ],
+  "后台任务队列已满，最多排队 {0} 个任务": [
+    "The background task queue is full; up to {0} tasks can be queued.",
+    "バックグラウンドタスクキューが満杯です。最大{0}件までキューに追加できます。"
+  ],
+  "任务队列 {0}/{1}": [
+    "Task queue {0}/{1}",
+    "タスクキュー {0}/{1}"
+  ],
+  "删除相册内所有媒体": [
+    "Delete all media in the album",
+    "アルバム内のすべてのメディアを削除"
+  ],
+  "媒体将移入软件回收站，可稍后还原；共享媒体也会一并处理。": [
+    "Media will be moved to Lumina's recycle bin and can be restored later; shared media will be included too.",
+    "メディアはLuminaのごみ箱に移動され後で復元できます。共有メディアも対象です。"
+  ],
 };
+

@@ -12,10 +12,11 @@ try{await access(target);throw new Error('输出目录已存在，请使用新�
 const roots=['apps','packages','scripts','docs'];
 const rootFiles=['.gitignore','.gitattributes','README.md','README.en.md','README.ja.md','THIRD_PARTY_NOTICES.md','package.json','pnpm-lock.yaml','pnpm-workspace.yaml','tsconfig.base.json','tsconfig.json'];
 const excluded=new Set(['node_modules','dist','release','release-verify','build-staging','data','cache','media-cache','thumbnails','previews','user-data','tmp','output','coverage','.git','.codex','.agents','.workbuddy','.vscode','.idea']);
-const codeTypes=new Set(['.ts','.tsx','.mjs','.nsh','.ps1','.py','.json','.yaml','.yml','.md','.css','.html']);
-const assets=new Set(['apps/desktop/assets/lumina-album-icon.ico','apps/desktop/assets/lumina-album-icon.png','apps/desktop/renderer/public/lumina-album-icon-256.png','docs/images/gallery-browsing.gif','docs/images/tag-search.gif']);
+const codeTypes=new Set(['.ts','.tsx','.mjs','.cmd','.nsh','.ps1','.py','.json','.yaml','.yml','.md','.css','.html']);
+const assets=new Set(['packages/core/src/data/LICENSE-node-forge.txt','packages/core/src/data/LICENSE-hash-wasm.txt','apps/desktop/assets/lumina-album-icon.ico','apps/desktop/assets/lumina-album-icon.png','apps/desktop/renderer/public/lumina-album-icon-256.png','docs/images/gallery-browsing.gif','docs/images/tag-search.gif']);
 const files=[];
 async function collect(relative){
+ if(excluded.has(path.basename(relative))&&relative!=='packages/core/src/data')return;
  const full=path.join(root,relative),info=await lstat(full);if(info.isSymbolicLink())throw new Error(`源码中不应有符号链接：${relative}`);
  if(info.isDirectory()){
   const name=path.basename(relative);if(excluded.has(name)&&relative!=='packages/core/src/data')return;

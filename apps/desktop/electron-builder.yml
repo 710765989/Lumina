@@ -7,8 +7,12 @@ directories:
 files:
   - dist/**
   - package.json
+extraFiles:
+  - from: assets/Lumina-cli.cmd
+    to: Lumina-cli.cmd
 asarUnpack:
   - dist/japanese-worker.cjs
+  - dist/secure-kdf-worker.cjs
   - dist/japanese-dict/**
   - node_modules/better-sqlite3/**
   - node_modules/@img/**

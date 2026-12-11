@@ -9,7 +9,9 @@
     "test": "vitest run",
     "m0:verify": "tsx scripts/m0-verify.ts",
     "m1:verify": "tsx scripts/m1-verify.ts",
-    "m2:benchmark": "tsx scripts/m2-performance-verify.ts"
+    "m2:benchmark": "tsx scripts/m2-performance-verify.ts",
+    "m3:checks": "node scripts/m3-checks.mjs",
+    "m3:verify": "node scripts/m3-data-protection-verify.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
@@ -23,5 +25,9 @@
     "@lumina/core": "workspace:*",
     "@lumina/storage": "workspace:*"
   },
-  "version": "1.0.1"
+  "version": "2.0.0"
 }
+
+
+
+
