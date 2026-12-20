@@ -1,12 +1,12 @@
 import {z} from 'zod';
-export const capabilities=['editMetadata','editTags','editAlbums','deleteMedia','download','export','copy','manageHiddenTags','manageHiddenMedia','manageHiddenDirectories'] as const;
+export const capabilities=['upload','editMetadata','editTags','editAlbums','deleteMedia','download','export','copy','manageHiddenTags','manageHiddenMedia','manageHiddenDirectories'] as const;
 export type Capability=typeof capabilities[number];
-export const capabilitySchema=z.object({editMetadata:z.boolean(),editTags:z.boolean(),editAlbums:z.boolean(),deleteMedia:z.boolean(),download:z.boolean(),export:z.boolean(),copy:z.boolean(),manageHiddenTags:z.boolean().default(false),manageHiddenMedia:z.boolean().default(false),manageHiddenDirectories:z.boolean().default(false)});
+export const capabilitySchema=z.object({upload:z.boolean().default(false),editMetadata:z.boolean(),editTags:z.boolean(),editAlbums:z.boolean(),deleteMedia:z.boolean(),download:z.boolean(),export:z.boolean(),copy:z.boolean(),manageHiddenTags:z.boolean().default(false),manageHiddenMedia:z.boolean().default(false),manageHiddenDirectories:z.boolean().default(false)});
 export type Capabilities=z.infer<typeof capabilitySchema>;
 export const rolePresets:Record<'parent'|'family'|'guest',Capabilities>={
- parent:{editMetadata:true,editTags:true,editAlbums:true,deleteMedia:true,download:true,export:true,copy:true,manageHiddenTags:false,manageHiddenMedia:false,manageHiddenDirectories:false},
- family:{editMetadata:true,editTags:true,editAlbums:true,deleteMedia:false,download:true,export:true,copy:true,manageHiddenTags:false,manageHiddenMedia:false,manageHiddenDirectories:false},
- guest:{editMetadata:false,editTags:false,editAlbums:false,deleteMedia:false,download:false,export:false,copy:false,manageHiddenTags:false,manageHiddenMedia:false,manageHiddenDirectories:false},
+ parent:{upload:true,editMetadata:true,editTags:true,editAlbums:true,deleteMedia:true,download:true,export:true,copy:true,manageHiddenTags:false,manageHiddenMedia:false,manageHiddenDirectories:false},
+ family:{upload:true,editMetadata:true,editTags:true,editAlbums:true,deleteMedia:false,download:true,export:true,copy:true,manageHiddenTags:false,manageHiddenMedia:false,manageHiddenDirectories:false},
+ guest:{upload:false,editMetadata:false,editTags:false,editAlbums:false,deleteMedia:false,download:false,export:false,copy:false,manageHiddenTags:false,manageHiddenMedia:false,manageHiddenDirectories:false},
 };
 export type PermissionProfile={id:string;name:string;permissions:Capabilities;builtIn:boolean};
 export const permissionProfileSchema=z.object({id:z.string().min(1).max(128),name:z.string().trim().min(1).max(40),permissions:capabilitySchema,builtIn:z.boolean()});

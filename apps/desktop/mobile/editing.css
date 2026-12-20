@@ -1,0 +1,119 @@
+/* The media viewer stays dark independently of the library theme. */
+:root {
+  --edit-bg:#fff;--edit-fg:#1e3451;--edit-muted:#4d6380;--edit-line:#879bb6;
+  --edit-button:#eef4fe;--edit-action:#174d99;--edit-focus:#205dc4;--edit-dim:#50647f;
+}
+:root[data-theme=dark],.viewer .mobile-media-actions {
+  --edit-bg:#142134;--edit-fg:#f1f6ff;--edit-muted:#bacce3;--edit-line:#738aaa;
+  --edit-button:#263e5e;--edit-action:#e0edff;--edit-focus:#8cc1ff;--edit-dim:#b1c0d6;
+  color-scheme:dark;
+}
+.viewer .viewer-details .viewer-download{margin:0;min-height:40px;box-sizing:border-box;font-size:13px}
+.viewer-edit-links{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px;align-items:center}
+.viewer .mobile-media-actions{margin:12px 0 4px}
+.viewer .mobile-media-actions>.mobile-panel{margin:12px 0 0;padding:14px;border-color:#4e6583}
+.mobile-panel .mobile-panel-actions{gap:10px}
+.mobile-panel .mobile-panel-actions button{flex:1 1 auto}
+.mobile-main .mobile-panel,.batch-sheet .mobile-panel{color:var(--edit-fg);background:var(--edit-bg)}
+.mobile-panel :is(input:not([type=checkbox]):not([type=range]),select,textarea),
+.mobile-panel select option{
+  background:var(--edit-bg);color:var(--edit-fg);-webkit-text-fill-color:var(--edit-fg);
+  border-color:var(--edit-line);caret-color:var(--edit-focus);font-size:16px;
+  min-height:42px;box-sizing:border-box;
+}
+.mobile-panel input::placeholder{color:var(--edit-muted);-webkit-text-fill-color:var(--edit-muted);opacity:1}
+.mobile-panel button:not(.primary),.mobile-media-actions>button,.view-controls .batch-toggle,.batch-bar button:not(.primary){
+  background:var(--edit-button);border:1px solid var(--edit-line);color:var(--edit-action);
+  min-height:40px;font-size:13px;font-weight:550;padding:9px 13px;
+}
+.viewer .mobile-media-actions>button{width:100%}
+.mobile-panel button.primary,.batch-bar button.primary,.viewer .mobile-confirm button.primary{
+  background:#1556b6;color:#fff;border:1px solid #4584d8;font-size:14px;min-height:40px;
+}
+.mobile-media-actions .mobile-confirm>div{background:var(--edit-bg);color:var(--edit-fg)}
+.mobile-media-actions .mobile-confirm button:not(.primary){color:var(--edit-action);background:var(--edit-button);border-color:var(--edit-line)}
+:root .mobile-panel :is(input,select,textarea,button):disabled,:root .batch-bar button:disabled{
+  color:var(--edit-dim);-webkit-text-fill-color:var(--edit-dim);opacity:1;
+  background:var(--edit-bg);border:1px dashed var(--edit-line);
+}
+:root .mobile-panel :is(input,select,button,textarea):focus-visible,.mobile-media-actions>button:focus-visible{
+ outline:2px solid var(--edit-focus);outline-offset:2px;
+}
+.mobile-panel :is(input[type=checkbox],input[type=range]){accent-color:var(--edit-focus)}
+:root .mobile-panel :is(p,small),.mobile-media-actions .watermark-controls small{color:var(--edit-muted)}
+.mobile-media-actions .watermark-controls{border-color:var(--edit-line)}
+.mobile-media-actions .mobile-panel,.mobile-media-actions .mobile-current-tags>div{gap:12px}
+.mobile-media-actions .mobile-current-tags button{flex:none}
+.viewer .viewer-details{min-height:0;max-height:min(47dvh,430px);scrollbar-width:thin;scrollbar-color:#667c98 transparent;padding-right:5px}
+.viewer.is-rotated .viewer-details{max-height:min(45vw,400px)}
+.mobile-media-actions .mobile-current-tags:empty{display:none}
+.mobile-media-actions .mobile-panel label{color:var(--edit-fg);font-size:13px}
+.mobile-media-actions .watermark-sample-text{color:white}
+.mobile-media.selectable .mobile-live{display:none}
+.mobile-media.selectable .media-card::after{
+ content:'';position:absolute;top:6px;right:6px;display:grid;place-items:center;border-radius:50%;width:22px;height:22px;
+ background:rgba(14,28,49,.55);border:2px solid white;color:#fff;font:bold 15px/1 system-ui;
+}
+.mobile-media.selectable .media-card[aria-pressed=true]::after{content:'✓';background:#155fcf}
+.mobile-media.selectable .media-card[aria-pressed=true]{outline:3px solid #3882ed;outline-offset:-3px}
+.mobile-media.selectable .media-card[aria-pressed=true] .photo-frame{opacity:.74}
+.batch-bar{
+ position:fixed;bottom:0;left:0;right:0;z-index:18;display:flex;justify-content:center;flex-wrap:wrap;align-items:center;
+ gap:10px;background:var(--edit-bg);color:var(--edit-fg);padding:12px 10px calc(12px + env(safe-area-inset-bottom));border-top:1px solid var(--edit-line);
+}
+.batch-bar strong{font-size:13px;white-space:nowrap}
+.batch-bar button{min-width:62px}
+.batch-bar-operations{display:flex;align-items:center;gap:8px;max-width:100%}
+.batch-bar .batch-trash:not(:disabled){color:#a82738;background:#fff3f4;border-color:#bd6672}
+html[data-theme=dark] .batch-bar .batch-trash:not(:disabled){color:#ffbfc6;background:#45242d;border-color:#b56d79}
+.batch-trash-confirm .batch-trash{background:#a82738;color:#fff;border-color:#dc6877}
+.batch-trash-confirm .mobile-panel-actions{justify-content:flex-end}
+.batch-sheet{position:fixed;inset:0;z-index:44;display:flex;align-items:flex-end;justify-content:center;background:#0d172999}
+.batch-sheet>.mobile-panel{width:min(550px,100%);box-sizing:border-box;border-radius:18px 18px 0 0;margin:0;max-height:90vh;max-height:90dvh;overflow:auto;overscroll-behavior:contain;padding-bottom:calc(18px + env(safe-area-inset-bottom))}
+.batch-sheet .batch-title{display:flex;gap:14px;align-items:center;justify-content:space-between}
+.batch-sheet .batch-title h2{font-size:17px}
+.batch-sheet .batch-title button{min-width:58px}
+.batch-sheet .mobile-panel [role=alert]{color:var(--edit-fg);font-size:14px}
+.batch-toast{position:fixed;bottom:calc(88px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);z-index:25;
+ padding:10px 15px;max-width:85vw;width:max-content;border-radius:10px;background:#15263e;color:#fff;box-shadow:0 4px 20px #0003;font-size:13px}
+@media(max-width:390px){.batch-bar{gap:7px}.batch-bar button:not(.primary),.batch-bar button.primary{padding:8px;font-size:12px}}
+
+.batch-toast{z-index:50;pointer-events:none}
+
+/* Album cards keep the primary tap target independent of the actions menu. */
+.album-card{position:relative}
+.page-heading .album-create{
+ display:grid;place-items:center;flex:none;width:42px;height:42px;padding:0;
+ font:400 26px/1 system-ui;color:#fff;background:#2362c2;border:1px solid #3874d0;border-radius:13px;
+}
+.album-card>button.album-more{
+ position:absolute;top:2px;right:2px;width:44px;height:44px;display:grid;place-items:center;
+ border:0;padding:0;background:transparent;color:white;
+}
+.album-card .album-more span{
+ display:grid;place-items:center;box-sizing:border-box;width:32px;height:32px;
+ font:600 12px/1 system-ui;letter-spacing:1px;border:1px solid #ffffff57;border-radius:50%;
+ background:rgba(14,25,42,.8);box-shadow:0 2px 8px #0002;
+}
+.album-card .album-more:active span{background:#2359ac}
+.album-sheet .batch-title h2,.album-sheet-name,.album-delete-summary{overflow-wrap:anywhere}
+.album-sheet .batch-title button{flex-shrink:0}
+.album-sheet .album-commands,.album-targets{display:grid;gap:9px;min-width:0}
+.album-sheet .album-commands button{text-align:left;padding:13px 16px;min-height:46px;font-size:15px}
+.album-sheet .album-commands .album-delete{color:#b52232;background:#fff3f4;border-color:#d798a1}
+html[data-theme=dark] .album-sheet .album-commands .album-delete{background:#45242d;color:#ffc2c7;border-color:#9f5d6c}
+.album-sheet form{min-width:0}
+.album-targets{max-height:38vh;overflow-y:auto}
+.album-targets button{display:flex;justify-content:space-between;align-items:center;gap:12px;text-align:left;overflow-wrap:anywhere}
+.album-sheet .mobile-panel button[aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--edit-focus);border-color:var(--edit-focus);font-weight:650}
+.album-form-actions{display:flex;gap:12px}
+.album-form-actions button{flex:1}
+.album-sheet .album-cover-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(85px,1fr));gap:7px;max-height:41vh;overflow:auto;min-height:0}
+.album-sheet .album-cover-list button{display:block;position:relative;min-width:0;aspect-ratio:1;padding:0;overflow:hidden}
+.album-sheet .album-cover-list .photo-frame{display:block;width:100%;height:100%}
+.album-sheet .album-cover-list button[aria-pressed=true]{outline:3px solid var(--edit-focus);outline-offset:-3px}
+.album-cover-list button>b,.album-cover-list button>span:not(.photo-frame){position:absolute;top:6px;right:6px;background:#175bbb;color:white;border-radius:50%;width:23px;height:23px;display:grid;place-items:center}
+.album-cover-list button>span:not(.photo-frame){left:6px;top:auto;bottom:6px;background:#18273ccc;font-size:11px}
+.album-delete-summary ul{max-height:28vh;overflow:auto;padding-left:22px;line-height:1.8}
+.album-delete-summary strong{display:block;margin-top:12px;font-size:14px}
+.album-sheet .mobile-panel p{font-size:14px}

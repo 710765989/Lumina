@@ -4,6 +4,7 @@ export type AnimatedMediaInput = { kind: string; absolutePath: string; sizeBytes
 export function mediaAnimationProps(item: AnimatedMediaInput) {
   const animated = item.kind !== 'video' && Boolean(item.metadata?.animated || /\.gif$/iu.test(item.absolutePath));
   return {
+    ...(item.kind==='photo'&&item.metadata?.hdr?{hdr:true}:{}),
     animated,
     sizeBytes: item.sizeBytes,
     animationWidth: typeof item.metadata?.width === 'number' ? item.metadata.width : undefined,

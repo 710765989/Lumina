@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import type {LuminaDatabase} from './index.js';
-import {albumContains,albumRule,reconcileCover} from './organization.js';
+import {albumContains,albumRule,reconcileCover,rawMedia} from './organization.js';
 import {createAlbum,getAlbum,updateAlbum} from './repository.js';
 
 export function setAlbumParent(db:LuminaDatabase,id:string,parentId:string|null){
@@ -54,7 +54,10 @@ export function undoAlbumRemoval(db:LuminaDatabase,token:string){
     if(!entry)throw new Error('该移出操作已撤销或记录已过期');
     const album=getAlbum(db,entry.albumId);if(!album)throw new Error('相册已删除，无法撤销');
     const snapshot=JSON.parse(entry.detail) as {kind:string;mediaIds:string[];directory:{id:string;owned:number}[];cover:string|null};
-    const ids=snapshot.mediaIds.filter(id=>db.prepare('SELECT 1 FROM media WHERE id=?').get(id));
+    const resolve=(id:string)=>rawMedia(db,id)?.id;
+    const ids=[...new Set(snapshot.mediaIds.map(resolve).filter((id):id is string=>Boolean(id)))];
+    snapshot.directory=snapshot.directory.flatMap(row=>{const id=resolve(row.id);return id?[{...row,id}]:[];});
+    if(snapshot.cover)snapshot.cover=resolve(snapshot.cover)??null;
     if(snapshot.kind==='smart'){
       const rule=albumRule(db,album.id);if(!rule)throw new Error('智能相册已改变，无法撤销');
       const restore=new Set(ids);rule.excludedMediaIds=rule.excludedMediaIds.filter(id=>!restore.has(id));

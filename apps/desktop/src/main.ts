@@ -20,7 +20,7 @@ import { Readable } from 'node:stream';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import {restoreWindowState,saveWindowState} from './window-state.js';
+import {restoreWindowState,saveWindowState,windowMinimum} from './window-state.js';
 import {createExternalDragController,parseExternalDrag} from './external-drag.js';
 import {createMediaDragIcon} from './drag-icon.js';
 import {createStartupWindow,type StartupStatus} from './startup-window.js';
@@ -72,6 +72,7 @@ function startCoreHost(): void {
     let response: { requestId?: string; ok: boolean; data?: unknown; error?: string; event?: string; change?:LibraryChange; vaultChange?:import('@lumina/contracts').VaultChange; hostRequestId?: string; path?: string };
     try { response = JSON.parse(line) as { requestId?: string; ok: boolean; data?: unknown; error?: string }; }
     catch (error) { writeLog(`core response parse failed: ${error instanceof Error ? error.message : String(error)}`); return; }
+    if(response.event==='database-migration'){startupScreen?.update({phase:'data',message:(response as {message?:string}).message});return;}
     if(response.event==='user4-diagnostic'){user4Diagnostics?.accept((response as any).item);return;}
     if(response.event==='security-changed'){user4Active=false;securityGeneration++;mediaGeneration++;for(const controller of vaultStreams.keys())controller.abort();vaultStreams.clear();for(const stream of mediaStreams)stream.destroy();mediaStreams.clear();thumbnailMemory.clear();previewRequests.clear();for(const window of BrowserWindow.getAllWindows()){void window.webContents.session.clearCache();window.webContents.send('lumina:security-changed');}return;}
     if(response.event==='vault-content-changed'&&response.vaultChange){const change=response.vaultChange;for(const [controller,id] of vaultStreams)if(change.itemIds.includes(id)){controller.abort();vaultStreams.delete(controller);}if(change.mediaIds.length){mediaGeneration++;for(const stream of mediaStreams)stream.destroy();mediaStreams.clear();thumbnailMemory.clear();previewRequests.clear();}for(const window of BrowserWindow.getAllWindows()){if(change.mediaIds.length)void window.webContents.session.clearCache();window.webContents.send('lumina:vault-content-changed',change);}return;}
@@ -108,7 +109,7 @@ function sendCommand(command: unknown): Promise<unknown> {
 function mediaContentType(filePath: string): string {
   const extension = path.extname(filePath).toLowerCase();
   return ({
-    '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif', '.heic': 'image/heic',
+    '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif', '.heic': 'image/heic', '.heif':'image/heif', '.avif':'image/avif',
     '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.avi': 'video/x-msvideo', '.mkv': 'video/x-matroska',
   } as Record<string, string>)[extension] ?? 'application/octet-stream';
 }
@@ -185,7 +186,10 @@ function registerMediaProtocol(): void {
         return mediaFileResponse(result.cachePath,request.headers.get('range'),undefined,generation);
       }
       if (kind === 'thumbnail') {
-        const read=async()=>{const result = await sendCommand({ type: 'media.thumbnail', id: mediaId, width: 480, height: 320 }) as { cachePath: string };
+        const read=async()=>{
+         const cachedOnly=url.searchParams.get('cache-only')==='1';
+         const result=await sendCommand({type:'media.thumbnail',id:mediaId,width:480,height:320,...(cachedOnly?{cachedOnly}: {})}) as {cachePath:string}|null;
+         if(!result)return new Response(null,{status:404});
          const bytes = await thumbnailMemory.read(result.cachePath);if(generation!==mediaGeneration)throw new Error('账号已变化');
          return new Response(bytes, { headers: { 'content-type': 'image/jpeg', 'cache-control':'no-store' } });};
         return await (user4Diagnostics?user4Diagnostics.measure(user4Active,'media.thumbnail',read,'protocol-read'):read());
@@ -210,8 +214,9 @@ function createWindow(): void {
   const stateFile=path.join(app.getPath('userData'),'window-state.json');
   const displays=screen.getAllDisplays(),primary=screen.getPrimaryDisplay();
   let remembered=restoreWindowState(stateFile,[primary,...displays.filter(display=>display.id!==primary.id)].map(display=>display.workArea));
+  const minimum=windowMinimum(screen.getDisplayMatching(remembered.bounds).workArea);
   const window = new BrowserWindow({
-    ...remembered.bounds,show:false,minWidth:Math.min(1120,remembered.bounds.width),minHeight:Math.min(720,remembered.bounds.height),backgroundColor: '#f6f8fc',
+    ...remembered.bounds,show:false,minWidth:minimum.width,minHeight:minimum.height,backgroundColor: '#f6f8fc',
     icon: path.join(mainDirectory, 'renderer', 'lumina-album-icon-256.png'),
     title: '光匣 Lumina', titleBarStyle: 'hidden',
     titleBarOverlay: { color: '#ffffff', symbolColor: '#5d6c7b', height: 48 },
@@ -236,6 +241,19 @@ function createWindow(): void {
   let timer:ReturnType<typeof setTimeout>|undefined;
   const persist=()=>{if(!shown || window.isDestroyed() || window.isMinimized() || window.isFullScreen() || displayOrigins.has(window.id))return;remembered={bounds:window.getNormalBounds(),maximized:window.isMaximized()};try{saveWindowState(stateFile,remembered);}catch(error){writeLog(`window state save failed: ${String(error)}`);}};
   const queuePersist=()=>{clearTimeout(timer);timer=setTimeout(persist,300);};
+  const fitDisplay=()=>{
+    if(window.isDestroyed()||window.isFullScreen()||window.isMinimized())return;
+    const bounds=window.getBounds(),area=screen.getDisplayMatching(bounds).workArea;
+    const min=windowMinimum(area);
+    window.setMinimumSize(min.width,min.height);
+    if(window.isMaximized())return;
+    const width=Math.min(area.width,Math.max(min.width,bounds.width));
+    const height=Math.min(area.height,Math.max(min.height,bounds.height));
+    window.setBounds({width,height,x:Math.max(area.x,Math.min(bounds.x,area.x+area.width-width)),y:Math.max(area.y,Math.min(bounds.y,area.y+area.height-height))});
+  };
+  screen.on('display-metrics-changed',fitDisplay);
+  screen.on('display-removed',fitDisplay);
+  window.once('closed',()=>{screen.off('display-metrics-changed',fitDisplay);screen.off('display-removed',fitDisplay);});
   window.on('resize',queuePersist);window.on('move',queuePersist);window.on('maximize',queuePersist);window.on('unmaximize',queuePersist);
   window.on('close',event=>{clearTimeout(timer);persist();windowTray?.close(event,window,shown);});
   window.on('closed',()=>{clearTimeout(timer);ipcMain.removeListener('lumina:startup',progress);mainWindow=undefined;startupScreen?.close();startupScreen=undefined;});
@@ -244,7 +262,12 @@ function createWindow(): void {
   window.webContents.on('before-input-event',(event,input)=>{if(input.type==='keyDown' && input.key==='F5'){event.preventDefault();if(!input.isAutoRepeat)window.webContents.send('lumina:app-shortcut','refresh');return;}if(input.type==='keyDown' && input.key==='Escape' && viewerWindows.has(window.id)){event.preventDefault();window.webContents.send('lumina:viewer-escape');}});
   window.on('closed',()=>viewerWindows.delete(window.id));
   window.webContents.on('console-message', (_event, _level, message, line, source) => writeLog(`renderer ${source}:${line} ${message}`));
-  window.webContents.on('did-finish-load', () => writeLog('renderer did-finish-load'));
+  window.webContents.on('did-finish-load', () => {
+    writeLog('renderer did-finish-load');
+    // A hidden main window may not emit ready-to-show until revealed.
+    // showMain still waits for the renderer's explicit startup-ready event.
+    loaded=true;showMain();
+  });
   window.webContents.on('dom-ready', () => writeLog('renderer dom-ready'));
   window.webContents.on('did-fail-load', (_event, code, description, url,mainFrame) => {writeLog(`renderer did-fail-load code=${code} description=${description} url=${url}`);if(mainFrame&&!shown&&code!==-3){loadFailed=true;startupScreen?.update({phase:'error',message:'界面加载失败，请重试或退出后重新打开。'});}});
   window.webContents.on('render-process-gone',()=>{if(!shown){loadFailed=true;startupScreen?.update({phase:'error',message:'界面初始化中断，请重试。'});}});
@@ -261,7 +284,7 @@ app.whenReady().then(() => {
   const loginRecords=new LoginRecords(path.join(app.getPath('userData'),'login-records.json'),{available:()=>safeStorage.isEncryptionAvailable()&&(process.platform!=='linux'||safeStorage.getSelectedStorageBackend()!=='basic_text'),encrypt:text=>safeStorage.encryptString(text),decrypt:bytes=>safeStorage.decryptString(bytes)},sendCommand);
   ipcMain.handle('lumina:login-records',(event,input:unknown)=>{if(event.sender!==mainWindow?.webContents||event.senderFrame!==event.sender.mainFrame)throw new Error('无法从此窗口访问登录记录');return loginRecords.handle(input);});
   ipcMain.handle('lumina:command', async (_event, command: unknown) => {
-    writeLog(`ipc command ${JSON.stringify(/^(security|recovery|vault|audit)\./u.test(String((command as any)?.type??''))?{type:(command as any).type}:command)}`);
+    writeLog(`ipc command ${JSON.stringify(/^(security|recovery|vault|audit|lan)\./u.test(String((command as any)?.type??''))?{type:(command as any).type}:command)}`);
     const value=command as any;
     if(value?.type==='security.login')return loginRecords.handle({action:'login',username:value.username,password:value.password});
     const previous=value?.type==='security.changePassword'?await sendCommand({type:'security.status'}) as any:null;
@@ -321,6 +344,12 @@ app.whenReady().then(() => {
     }
     if(input.action==='get-language')return {language:nativeLanguage()};
     if(input.action==='set-language'){saveNativeLanguage(input.language);windowTray?.refreshMenu();return {ok:true};}
+    if(input.action==='restart-for-migration'){
+      const status=await sendCommand({type:'database.status'}) as {pending:unknown;ready:boolean};
+      if(!status.pending)throw new Error('没有待执行的数据库迁移。');
+      if(!status.ready)throw new Error('请先暂停或完成正在运行的任务，再安排迁移。');
+      app.relaunch();app.quit();return {ok:true};
+    }
     if(input.action==='restart-for-restore'){
       const status=await sendCommand({type:'backup.status'}) as {pending:boolean};
       if(!status.pending)throw new Error('没有待恢复的备份');

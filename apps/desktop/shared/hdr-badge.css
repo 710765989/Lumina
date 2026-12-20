@@ -1,0 +1,39 @@
+/* Describe the source photo, even when the displayed preview is SDR. */
+.photo-hdr-badge,
+.viewer-stage > .photo-hdr-badge {
+  position:absolute;
+  top:6px;
+  left:6px;
+  z-index:3;
+  display:inline-flex;
+  align-items:center;
+  height:19px;
+  padding:0 5px;
+  box-sizing:border-box;
+  background:rgba(14,24,38,.86);
+  color:#fff;
+  border:1px solid rgba(255,255,255,.42);
+  border-radius:5px;
+  font:650 10px/1 system-ui,sans-serif;
+  letter-spacing:.04em;
+  user-select:none;
+  pointer-events:none;
+}
+.album-cover > span.photo-hdr-badge{height:19px;display:inline-flex}
+.photo-hdr-badge ~ .live-photo .live-photo-badge,
+.photo-hdr-badge ~ .thumbnail-fallback .live-photo-badge{top:29px}
+.photo-hdr-badge ~ .live-photo .live-photo-filter{top:52px}
+.media-row .photo-hdr-badge{top:2px;left:3px;height:16px;font-size:9px}
+.media-row .photo-hdr-badge ~ .live-photo .live-photo-badge{top:21px;left:3px}
+.viewer-stage > .photo-hdr-badge{top:14px;left:14px;height:26px;font-size:12px;padding:0 8px}
+.viewer-stage > .photo-hdr-badge ~ .live-photo-viewer .live-photo-badge{top:16px;left:76px}
+.mobile-media .photo-hdr-badge{top:5px;left:5px}
+.mobile-media .photo-hdr-badge ~ .mobile-live .live-badge{top:28px}
+.view-list .mobile-media .photo-hdr-badge{top:13px;left:13px}
+.viewer-stage > .photo-hdr-badge ~ .viewer-live .live-badge{left:76px}
+.viewer.is-fullscreen .viewer-stage > .photo-hdr-badge,
+.viewer.is-fullscreen .viewer-stage > .viewer-live .live-badge{top:calc(68px + env(safe-area-inset-top,0px))}
+.media-viewer.presentation-mode.controls-visible .viewer-stage > .photo-hdr-badge,
+.media-viewer.presentation-mode.controls-visible .live-photo-viewer .live-photo-badge{top:64px}
+.viewer.ui-hidden .photo-hdr-badge,
+.media-viewer.presentation-mode:not(.controls-visible) .viewer-stage > .photo-hdr-badge{visibility:hidden}

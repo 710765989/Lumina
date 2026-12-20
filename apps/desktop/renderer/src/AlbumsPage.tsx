@@ -1,6 +1,7 @@
-import {ProgressiveTagList} from './ProgressiveTagList';
+import {AlbumTagField,albumTagChoiceKey,type AlbumTagChoice} from './AlbumTagField';
+import {TagEditor} from './TagEditor';
+import {tagSuggestionPaths} from './tag-suggestions';
 import {useMemo} from 'react';
-import {tagOccurrences} from '@lumina/contracts';
 import {AlbumPrivacyDialog} from './AlbumPrivacyDialog';
 import {AlbumDeleteDialog} from './AlbumDeleteDialog';
 import {t,translateMessage,getLanguage} from './i18n';
@@ -8,7 +9,8 @@ import {AlbumBreadcrumbs} from './AlbumBreadcrumbs';
 import {ActionButton,ActionForm} from './ActionControls';
 import {usePageLocation} from './useAppNavigation';
 import {CollectionMediaView,useCollectionView,type CollectionSort} from './CollectionMediaView';
-import {tagLabel} from '@lumina/contracts';
+import {albumsWithVisibleMedia,tagLabel} from '@lumina/contracts';
+import {allowed} from './security-state';
 import {userErrorMessage} from './user-error';
 import {SmartExclusionsDialog} from './SmartExclusionsDialog';
 import { useEffect, useLayoutEffect,useRef,useState } from 'react';
@@ -21,15 +23,15 @@ import { LibraryConfirmDialog } from './LibraryDialogs';
 import { type Media, type Album, type Tag, type Rule } from './media-types';
 import {useDismissableLayer} from './useDismissableLayer';
 import { useModalEscape } from './useModalEscape';
-import {filterAlbums,isVisibleAlbum} from './album-search';
+import {filterAlbumNames,filterAlbums,isVisibleAlbum} from './album-search';
 import {useMediaActivity} from './MediaActivity';
 
 type GridProps = Omit<React.ComponentProps<typeof VirtualMediaGrid>, 'items' | 'onEndReached'>;
 export type AlbumReveal = { albumId: string; mediaId: string; nonce: number };
-type Props = GridProps & { revision?:number; onClear?:()=>void;onSelectMany?:(ids:Set<string>)=>void;onSortChange?:(sort:CollectionSort)=>void; albums: Album[]; tags: Tag[]; onChanged: () => Promise<void>; onMediaChange: (items: Media[]) => void; onAlbumChange: (album: Album | null) => void; onExportAlbum: (id: string) => void; onLoadMoreReady?:(load:()=>void)=>void; onDeleteJobStarted?:(id:string)=>void; albumReveal?: AlbumReveal | null };
+type Props = GridProps & { revision?:number; onClear?:()=>void;onSelectMany?:(ids:Set<string>)=>void;onSortChange?:(sort:CollectionSort)=>void; albums: Album[]; tags: Tag[]; onChanged: () => Promise<void>; onMediaChange: (items: Media[]) => void; onAlbumChange: (album: Album | null) => void; onExportAlbum: (id: string) => void; onLoadMoreReady?:(load:()=>void)=>void; onDeleteJobStarted?:(id:string)=>void; onDeleted:(ids:string[])=>void; albumReveal?: AlbumReveal | null };
 const emptyRule = (): Rule => ({ relation: 'AND', tags: [], notTags: [], excludedMediaIds: [] });
 
-export function AlbumsPage({ revision=0,onClear,onSelectMany,onSortChange,albums, tags, onChanged, onMediaChange, onAlbumChange, onExportAlbum, onLoadMoreReady, onDeleteJobStarted, albumReveal, ...grid }: Props) {
+export function AlbumsPage({ revision=0,onClear,onSelectMany,onSortChange,albums, tags, onChanged, onMediaChange, onAlbumChange, onExportAlbum, onLoadMoreReady, onDeleteJobStarted, onDeleted, albumReveal, ...grid }: Props) {
   const pageActive=useMediaActivity();
   const [activeId, setActiveId] = useState<string | null>(null);
   const savedSettings=useCollectionView('albums',activeId);
@@ -48,6 +50,7 @@ export function AlbumsPage({ revision=0,onClear,onSelectMany,onSortChange,albums
   const [exclusions,setExclusions]=useState<Album|null>(null);
 
   const [query, setQuery] = useState('');
+  const [showEmpty,setShowEmpty]=useState(false);
   const [childQuery,setChildQuery]=useState('');
   const navigateAlbum=(id:string|null)=>{revealRequest.current=null;setRevealTarget(null);setChildQuery('');setActiveId(id);};
   const [loading, setLoading] = useState(false);
@@ -133,21 +136,36 @@ export function AlbumsPage({ revision=0,onClear,onSelectMany,onSortChange,albums
   }
 
   const refresh = async () => { await onChanged(); };
-  const visibleAlbums=albums.filter(isVisibleAlbum);
-  useEffect(()=>{if(active?.hiddenByVisibility||active?.hiddenByAlbum)setActiveId(null);},[active?.hiddenByVisibility,active?.hiddenByAlbum]);
-  usePageLocation('albums',{id:activeId},location=>{navigateAlbum(location?.id&&albums.some(album=>album.id===location.id)?location.id:null);setActionMenu(null);},async()=>{await onChanged();if(activeId)await load(true);});
+  const eligibleAlbums=useMemo(()=>albums.filter(isVisibleAlbum),[albums]);
+  const withMedia=useMemo(()=>albumsWithVisibleMedia(eligibleAlbums),[eligibleAlbums]);
+  const canManageEmpty=allowed('admin');
+  const visibleAlbums=useMemo(()=>(showEmpty&&canManageEmpty)?eligibleAlbums:eligibleAlbums.filter(album=>withMedia.has(album.id)),[eligibleAlbums,withMedia,showEmpty,canManageEmpty]);
+  const visibleIds=useMemo(()=>new Set(visibleAlbums.map(album=>album.id)),[visibleAlbums]);
+  useEffect(()=>{
+    if(!active||visibleIds.has(active.id))return;
+    let parent=active.parentId??null;
+    const seen=new Set<string>([active.id]);
+    while(parent&&!visibleIds.has(parent)&&!seen.has(parent)){
+      seen.add(parent);
+      parent=albums.find(album=>album.id===parent)?.parentId??null;
+    }
+    navigateAlbum(parent&&visibleIds.has(parent)?parent:null);
+  },[active,albums,visibleIds]);
+  usePageLocation('albums',{id:activeId},location=>{navigateAlbum(location?.id&&visibleIds.has(location.id)?location.id:null);setActionMenu(null);},async()=>{await onChanged();if(activeId)await load(true);});
   const childAlbums=active?filterAlbums(visibleAlbums,'',activeId):[];
-  const filtered = showHidden?albums.filter(album=>album.hiddenByAlbum&&(!query.trim()||`${album.name} ${album.description}`.toLocaleLowerCase().includes(query.toLocaleLowerCase()))):filterAlbums(visibleAlbums,active?childQuery:query,activeId);
+  const filtered = showHidden?filterAlbumNames(albums.filter(album=>album.hiddenByAlbum),query):filterAlbums(visibleAlbums,active?childQuery:query,activeId);
   return <section className={`content organization-page${active&&active.kind!=='folder'?' album-media-page':''}`}>
     <div className="section-head"><div className="album-page-heading">{active?.kind === 'smart' && <span className="smart-badge">{t("智能相册")}</span>}<h2>{active?.name ?? t("相册")}</h2>{active?.parentId && <AlbumBreadcrumbs albums={albums} activeId={active.id} onNavigate={navigateAlbum}/>}<p title={active?.description}>{active?.description || (active ? t("暂无描述") : t("{0} 个相册", [visibleAlbums.length]))}</p></div><div className="section-actions">
+      {canManageEmpty&&!showHidden&&eligibleAlbums.length>withMedia.size&&<ActionButton className={showEmpty?'primary':'ghost'}
+        aria-pressed={showEmpty} onClick={()=>setShowEmpty(value=>!value)}>{t('显示空相册')}</ActionButton>}
       {!active&&<ActionButton permission="manageHiddenMedia" className="ghost" onClick={()=>{setShowHidden(value=>!value);setQuery('');}}>{showHidden?t('返回'):t('隐藏的相册 · {0}',[albums.filter(album=>album.hiddenByAlbum).length])}</ActionButton>}{active ? <><ActionButton className="ghost" onClick={() => navigateAlbum(active.parentId??null)}>{t("返回")}</ActionButton>{active.kind==='smart' && <ActionButton className="ghost" onClick={()=>setExclusions(active)}>{t("管理排除项 ·")}{active.rule?.excludedMediaIds.length??0}</ActionButton>}<ActionButton className="ghost album-more-trigger" aria-label={t("相册更多操作")} onClick={event=>{event.stopPropagation();const rect=event.currentTarget.getBoundingClientRect();setActionMenu({album:active,x:rect.right,y:rect.bottom+6});}}>···</ActionButton></>
       : null}{(!active||active.kind!=='smart') && <><ActionButton className="ghost" onClick={()=>setFolderEditor('create')}>{t("+新建文件夹")}</ActionButton><ActionButton className="primary" onClick={()=>setEditor('smart')}>{t("+新建智能相册")}</ActionButton></>}
     </div></div>
     {active?.kind==='smart' && <div className="smart-album-rule-summary" aria-label={t("当前管理标签")}><div><span className="smart-rule-label">{t("管理标签")}</span>{(active.rule?.tags.length||active.rule?.tagFilters?.length)?<><small className="smart-rule-relation">{active.rule.relation==='AND'?t("同时满足"):t("满足任一")}</small>{[...active.rule.tags,...(active.rule.tagFilters??[]).map(filter=>JSON.stringify(filter))].map(id=>{const filter=id.startsWith('{')?JSON.parse(id):undefined;const tag=tags.find(tag=>tag.id===(filter?.tagId??id));return <span className="smart-rule-pill" key={id} title={tag?.path}>#{filter?.pathIds?filter.pathIds.map((id:string)=>tags.find(tag=>tag.id===id)?.name??t("已删除标签")).join(" > "):tag?tagLabel(tag):t("已删除标签")}</span>;})}</>:<span className="dialog-hint">{t("暂无管理标签")}</span>}</div>{Boolean(active.rule?.notTags.length||active.rule?.notTagFilters?.length) && <div><span className="smart-rule-label">{t("排除标签")}</span>{[...active.rule!.notTags,...(active.rule?.notTagFilters??[]).map(filter=>JSON.stringify(filter))].map(id=>{const filter=id.startsWith('{')?JSON.parse(id):undefined;const tag=tags.find(tag=>tag.id===(filter?.tagId??id));return <span className="smart-rule-pill excluded" key={id} title={tag?.path}>#{filter?.pathIds?filter.pathIds.map((id:string)=>tags.find(tag=>tag.id===id)?.name??t("已删除标签")).join(" > "):tag?tagLabel(tag):t("已删除标签")}</span>;})}</div>}</div>}
     {error && <p role="alert" className="form-error">{translateMessage(error)}</p>}
     {(!active || childAlbums.length>0 || active.kind==='folder') && <div className={`album-browser${active&&active.kind!=='folder'?' album-children-browser':''}`}>
-      {!active && <input className="organization-search" aria-label={t("搜索相册")} value={query} onChange={event=>setQuery(event.target.value)} placeholder={t("搜索相册名称或描述…")}/>}
-      {active && <div className="album-children-toolbar"><p className="album-children-heading">{t("下级相册 ·")}{childAlbums.length}</p><input type="search" className="organization-search" aria-label={t("搜索子相册")} placeholder={t("搜索子相册名称或描述…")} value={childQuery} onChange={event=>setChildQuery(event.target.value)}/></div>}
+      {!active && <input className="organization-search" aria-label={t("搜索相册")} value={query} onChange={event=>setQuery(event.target.value)} placeholder={t("搜索相册名称…")}/>}
+      {active && <div className="album-children-toolbar"><p className="album-children-heading">{t("下级相册 ·")}{childAlbums.length}</p><input type="search" className="organization-search" aria-label={t("搜索子相册")} placeholder={t("搜索子相册名称…")} value={childQuery} onChange={event=>setChildQuery(event.target.value)}/></div>}
       <div className="album-card-grid" aria-label={active?t("子相册"):t("相册搜索结果")}>{!filtered.length && <p className="dialog-hint" role="status">{(active?childQuery:query).trim()?t("没有匹配的相册"):t("文件夹暂无相册，可在右上角新建。")}</p>}{filtered.map(album=><article data-album-id={album.id} key={album.id} className="album-cover-card list-card clickable" onClick={()=>{if(!showHidden)navigateAlbum(album.id);}}>
         <div className="album-cover">{album.kind==='folder'?<span className="album-folder-icon" aria-label={t("相册文件夹")}>▱</span>:album.cover && album.mediaCount!==0?<MediaThumbnail key={album.cover.id} id={album.cover.id} kind={album.cover.kind} source={window.lumina.mediaUrl('thumbnail',album.cover.id)} {...mediaAnimationProps(album.cover)}/>:<span aria-label={t("相册暂无媒体")}>▱</span>}</div>
         <div className="album-caption"><div className="album-card-heading"><div className="album-card-title"><strong title={album.name}>{album.name}</strong>{album.kind==='smart'&&<span className="smart-badge">{t("智能")}</span>}{album.kind==='folder'&&<span className="smart-badge">{t("文件夹")}</span>}</div><ActionButton className="icon-button album-card-more" aria-label={t("相册操作 {0}", [album.name])} onClick={event=>{event.stopPropagation();const rect=event.currentTarget.getBoundingClientRect();setActionMenu({album,x:rect.right,y:rect.bottom+6});}}>···</ActionButton></div><p title={album.description||t("暂无描述")}>{album.description||t("暂无描述")}</p>
@@ -161,7 +179,11 @@ export function AlbumsPage({ revision=0,onClear,onSelectMany,onSortChange,albums
     {exclusions && <SmartExclusionsDialog album={exclusions} onClose={()=>setExclusions(null)} onChanged={refresh}/>}
     {editor && <AlbumEditor key={typeof editor==='object'?editor.id:'new'} album={editor} albums={albums} parentId={activeId} tags={tags} onClose={() => setEditor(null)} onSaved={refresh} />}
     {folderEditor && <AlbumFolderDialog folder={folderEditor} albums={albums} parentId={activeId} onClose={()=>setFolderEditor(null)} onSaved={refresh}/>}
-    {deleting && <AlbumDeleteDialog id={deleting.id} onClose={()=>setDeleting(null)} onDeleteJobStarted={onDeleteJobStarted} onDeleted={async ids=>{if(activeId&&ids.includes(activeId))setActiveId(deleting.parentId??null);await refresh();}}/>}
+    {deleting && <AlbumDeleteDialog id={deleting.id} onClose={()=>setDeleting(null)} onDeleteJobStarted={onDeleteJobStarted} onDeleted={ids=>{
+      setDeleting(null);
+      if(activeId&&ids.includes(activeId))navigateAlbum(deleting.parentId??null);
+      onDeleted(ids);
+    }}/>}
   </section>;
 }
 
@@ -172,6 +194,9 @@ function AlbumActionMenu({folder=false,hidden=false,onHide,onEncrypt,x,y,onClose
   return createPortal(<div ref={ref} className="album-action-menu" role="menu" aria-label={t("相册操作")} style={{left:x,top:y}} onClick={event=>event.stopPropagation()} onKeyDown={event=>{if(event.key==='ArrowDown'||event.key==='ArrowUp'){event.preventDefault();const buttons=Array.from(ref.current!.querySelectorAll('button'));buttons[(buttons.indexOf(event.target as HTMLButtonElement)+(event.key==='ArrowUp'?-1:1)+buttons.length)%buttons.length]?.focus();}}}>{!folder && <ActionButton type="button" role="menuitem" onClick={onExport}>{t("导出相册")}</ActionButton>}<ActionButton type="button" role="menuitem" onClick={onEdit}>{folder?t("编辑文件夹"):t("编辑相册")}</ActionButton><ActionButton type="button" role="menuitem" permission="manageHiddenMedia" onClick={onHide}>{hidden?t("取消隐藏相册"):t("隐藏相册")}</ActionButton><ActionButton type="button" role="menuitem" permission="admin" onClick={onEncrypt}>{t("加密相册")}</ActionButton><ActionButton type="button" role="menuitem" onClick={onDelete}>{folder?t("删除文件夹"):t("删除相册")}</ActionButton></div>,document.body);
 }
 
+type AlbumTagSlot='ordinary'|'include'|'exclude';
+type AlbumTagCreation={slot:AlbumTagSlot;name:string;parent?:Tag};
+
 function AlbumEditor({ album, albums,parentId:initialParentId,tags, onClose, onSaved }: { album: Album | 'smart';albums:Album[];parentId:string|null; tags: Tag[]; onClose: () => void; onSaved: () => Promise<void> }) {
   const existing = typeof album === 'object' ? album : null;
   const [parentId,setParentId]=useState<string|null>(existing?(existing.parentId??null):initialParentId);
@@ -179,18 +204,29 @@ function AlbumEditor({ album, albums,parentId:initialParentId,tags, onClose, onS
   const [smart,setSmart]=useState(existing?existing.kind==='smart':true);
   const [name, setName] = useState(existing?.name ?? ''); const [description, setDescription] = useState(existing?.description ?? '');
   const [rule, setRule] = useState<Rule>(existing?.rule ?? emptyRule());
-  const occurrences=useMemo(()=>tagOccurrences(tags),[tags]);
   const [tagPaths,setTagPaths]=useState<string[][]>(existing?.tagPaths??[]);
   const [tagIds, setTagIds] = useState<string[]>(existing?.tagIds ?? []);
+  const [addedTags,setAddedTags]=useState<Tag[]>([]);
+  const catalog=useMemo(()=>[...new Map([...tags,...addedTags].map(tag=>[tag.id,tag])).values()],[tags,addedTags]);
+  const [tagQueries,setTagQueries]=useState<Record<AlbumTagSlot,string>>({ordinary:'',include:'',exclude:''});
+  const [createTag,setCreateTag]=useState<AlbumTagCreation|null>(null);
   const [coverId, setCoverId] = useState<string | null>(existing?.manualCoverMediaId ?? null);
   const [coverEdited, setCoverEdited] = useState(false); const [coverImage, setCoverImage] = useState(existing?.cover);
   const [defaultCover,setDefaultCover]=useState<Media|null>(null);
-  useEffect(()=>{let valid=true;if(existing)void window.lumina.command({type:'albums.defaultCover',id:existing.id,...(smart?{rule}:{})}).then((item)=>{if(valid)setDefaultCover(item);}).catch(()=>{if(valid)setDefaultCover(null);});return()=>{valid=false;};},[existing?.id,smart,rule]);
+  useEffect(()=>{
+    if(!existing||!coverEdited||coverId!==null)return;
+    let valid=true;
+    const timer=window.setTimeout(()=>{
+      void window.lumina.command({type:'albums.defaultCover',id:existing.id,...(smart?{rule}:{})})
+        .then(item=>{if(valid)setDefaultCover(item);}).catch(()=>{if(valid)setDefaultCover(null);});
+    },200);
+    return()=>{valid=false;window.clearTimeout(timer);};
+  },[existing?.id,smart,rule,coverEdited,coverId]);
   const shownCover=coverEdited && coverId===null ? defaultCover : coverImage;
   const [preview, setPreview] = useState<any>(null); const [calculating, setCalculating] = useState(false);
   const [previewEpoch,setPreviewEpoch]=useState(0);
   const [error, setError] = useState(''); const [busy, setBusy] = useState(false); const [picker, setPicker] = useState(false);
-  const dialogRef=useModalEscape<HTMLFormElement>(onClose,busy);
+  const dialogRef=useModalEscape<HTMLFormElement>(onClose,busy||Boolean(createTag));
   const revision = useRef(0);
   useEffect(() => {
     if (!smart) return; const version = ++revision.current; setPreview(null); setCalculating(true);
@@ -199,9 +235,54 @@ function AlbumEditor({ album, albums,parentId:initialParentId,tags, onClose, onS
       void window.lumina.command({ type: 'smart.preview', id: existing?.id, rule }).then((result) => { if (revision.current === version) { setPreview(result); setError(''); } }).catch((reason) => { if (revision.current === version) setError(userErrorMessage(reason)); }).finally(() => { if (revision.current === version) setCalculating(false); });
     }, 200); return () => { clearTimeout(timer); revision.current++; };
   }, [rule, smart, existing?.id,previewEpoch]);
-  const chooseTags=(key:'tags'|'notTags')=>{const filterKey=key==='tags'?'tagFilters':'notTagFilters';return <ProgressiveTagList className="rule-tag-options" resetKey={key} items={occurrences.filter(tag=>!tag.blocked)} leading={<>{rule[key].map(id=>{const tag=tags.find(tag=>tag.id===id);return <label key={'legacy:'+id}><input type="checkbox" checked onChange={()=>setRule(value=>({...value,[key]:value[key].filter(item=>item!==id)}))}/>{tag?.name??t('已删除标签')}{t('（所有路径）')}</label>;})}{(rule[filterKey]??[]).filter(filter=>filter.pathIds&&!occurrences.some(tag=>JSON.stringify(tag.pathIds)===JSON.stringify(filter.pathIds))).map(filter=><label key={JSON.stringify(filter)}><input type="checkbox" checked onChange={()=>setRule(value=>({...value,[filterKey]:(value[filterKey]??[]).filter(row=>row!==filter)}))}/>{filter.pathIds!.map(id=>tags.find(tag=>tag.id===id)?.name??t('已删除标签')).join(' > ')}</label>)}</>} renderItem={tag=>{const selected=rule[filterKey]?.some(filter=>JSON.stringify(filter.pathIds)===JSON.stringify(tag.pathIds));return <label key={tag.key}><input type="checkbox" checked={Boolean(selected)} onChange={event=>setRule(value=>({...value,[filterKey]:event.target.checked?[...value[filterKey]??[],{tagId:tag.id,pathIds:tag.pathIds}]:(value[filterKey]??[]).filter(filter=>JSON.stringify(filter.pathIds)!==JSON.stringify(tag.pathIds))}))}/>{tag.pathIds.map(id=>tags.find(tag=>tag.id===id)?.name).join(' > ')}</label>;}}/>;};
+  const ordinary:AlbumTagChoice[]=[
+    ...tagIds.map(tagId=>({tagId,legacy:true})),
+    ...tagPaths.map(pathIds=>({tagId:pathIds.at(-1)!,pathIds})),
+  ];
+  const selectedFor=(slot:AlbumTagSlot):AlbumTagChoice[]=>{
+    if(slot==='ordinary')return ordinary;
+    const legacy=slot==='include'?rule.tags:rule.notTags;
+    const filters=slot==='include'?rule.tagFilters:rule.notTagFilters;
+    return [...legacy.map(tagId=>({tagId,legacy:true})),...filters??[]];
+  };
+  function updateTags(slot:AlbumTagSlot,choices:AlbumTagChoice[]){
+    const legacy=choices.filter(row=>row.legacy).map(row=>row.tagId);
+    if(slot==='ordinary'){
+      setTagIds(legacy);
+      setTagPaths(choices.flatMap(choice=>choice.pathIds?[choice.pathIds]:[]));
+      return;
+    }
+    const filters=choices.filter(row=>!row.legacy).map(({tagId,pathIds,exact})=>({tagId,pathIds,exact}));
+    setRule(current=>slot==='include'?{...current,tags:legacy,tagFilters:filters}
+      :{...current,notTags:legacy,notTagFilters:filters});
+  }
+  function updateQuery(slot:AlbumTagSlot,query:string){setTagQueries(current=>({...current,[slot]:query}));}
+  async function selectCreatedTag(created:{id?:string;name?:string},request:AlbumTagCreation){
+    try{
+      const rows:Tag[]=await window.lumina.command({type:'tags.list'});
+      const tag=rows.find(row=>row.id===created.id&&!row.directory&&!row.catalogHidden&&!row.blocked);
+      if(!tag)return;
+      setAddedTags(current=>[...current.filter(row=>row.id!==tag.id),tag]);
+      const paths=tagSuggestionPaths(rows).filter(row=>row.id===tag.id);
+      const parentPath=request.parent?.pathIds;
+      const selected=parentPath?paths.find(row=>row.pathIds.length===parentPath.length+1
+        &&parentPath.every((id,index)=>row.pathIds[index]===id)):undefined;
+      const pathIds=selected?.pathIds??(paths.length===1?paths[0]!.pathIds:undefined);
+      if(pathIds){
+        const choices=selectedFor(request.slot);
+        const choice:AlbumTagChoice={tagId:tag.id,pathIds};
+        if(!choices.some(row=>albumTagChoiceKey(row)===albumTagChoiceKey(choice)))updateTags(request.slot,[...choices,choice]);
+      }
+      updateQuery(request.slot,pathIds?'':tag.name);
+    }catch(reason){setError(userErrorMessage(reason));}
+  }
+  function tagField(slot:AlbumTagSlot,label:string){
+    return <AlbumTagField label={label} tags={catalog} selected={selectedFor(slot)} query={tagQueries[slot]}
+      onQuery={query=>updateQuery(slot,query)} onChange={choices=>updateTags(slot,choices)}
+      onCreate={(name,parent)=>setCreateTag({slot,name,parent})} ordinaryOnly={slot==='ordinary'} disabled={busy||Boolean(createTag)}/>;
+  }
   return <div className="dialog-backdrop"><ActionForm ref={dialogRef} className="tag-dialog album-editor" role="dialog" aria-modal="true" aria-label={existing ? t("编辑相册") : smart ? t("新建智能相册") : t("新建相册")} onSubmit={async (event) => {
-    event.preventDefault(); if (busy) return; if (!name.trim()) { setError(t("请输入相册名称")); return; }
+    event.preventDefault(); if (busy||createTag) return; if (!name.trim()) { setError(t("请输入相册名称")); return; }
     setBusy(true); setError('');
     try {
       if (smart) await window.lumina.command({ type: 'smart.save', id: existing?.id, name, description,...(!managed?{parentId}:{}), rule, revision: preview?.revision ?? '', ...(coverEdited ? { coverMediaId: coverId } : {}) });
@@ -212,14 +293,17 @@ function AlbumEditor({ album, albums,parentId:initialParentId,tags, onClose, onS
     <div className="library-fields"><label>{t("相册名称")}<input autoFocus value={name} maxLength={200} onChange={(event) => setName(event.target.value)} /></label><label>{t("所在文件夹")}<select aria-label={t("相册所在文件夹")} value={parentId??''} disabled={managed} onChange={event=>setParentId(event.target.value||null)}><option value="">{t("相册首页")}</option>{albumParentOptions(albums,existing?.id).map(row=><option key={row.id} value={row.id}>{row.label}</option>)}</select></label><label>{t("相册描述")}<textarea aria-label={t("相册描述")} value={description} maxLength={2000} rows={3} onChange={(event) => setDescription(event.target.value)} /></label>
       {existing && <div className="editor-cover"><div><small>{t("当前封面 ·")}{(coverEdited ? coverId !== null : existing.coverMode === 'manual') ? t("已指定") : t("自动 · 最新照片")}</small>{shownCover && <img src={window.lumina.mediaUrl('thumbnail', shownCover.id)} alt={t("当前封面")} />}<ActionButton type="button" className="ghost" onClick={() => { setCoverId(null); setCoverEdited(true); setCoverImage(existing.cover); }}>{t("恢复默认封面")}</ActionButton></div><ActionButton type="button" className="ghost" onClick={() => setPicker(true)}>{t("设置封面")}</ActionButton></div>}
       <label className="check-label album-type-choice"><input type="checkbox" checked={smart} disabled={busy || Boolean(existing)} onChange={()=>setSmart(true)}/>{t("创建智能相册")}</label>
-      {smart && <><label>{t("满足以下标签")}</label>{chooseTags('tags')}<label>{t("标签关系")}<select value={rule.relation} onChange={(event) => setRule({ ...rule, relation: event.target.value as Rule['relation'] })}><option value="AND">{t("AND · 同时满足")}</option><option value="OR">{t("OR · 满足任一")}</option></select></label><details className="album-exclude-section"><summary>{t("排除标签")}{(rule.notTags.length+(rule.notTagFilters?.length??0))>0 && <small>{t("· 已选择")}{rule.notTags.length+(rule.notTagFilters?.length??0)}{t("个")}</small>}</summary>{chooseTags('notTags')}</details>
+      {smart && <><label>{t("满足以下标签")}</label>{tagField('include',t('搜索包含标签'))}<label>{t("标签关系")}<select value={rule.relation} onChange={(event) => setRule({ ...rule, relation: event.target.value as Rule['relation'] })}><option value="AND">{t("AND · 同时满足")}</option><option value="OR">{t("OR · 满足任一")}</option></select></label><details className="album-exclude-section"><summary>{t("排除标签")}{(rule.notTags.length+(rule.notTagFilters?.length??0))>0 && <small>{t("· 已选择")}{rule.notTags.length+(rule.notTagFilters?.length??0)}{t("个")}</small>}</summary>{tagField('exclude',t('搜索排除标签'))}</details>
         {rule.excludedMediaIds.length > 0 && <p>{t("另排除")}{rule.excludedMediaIds.length}{t("项媒体")}<ActionButton className="ghost" type="button" onClick={() => setRule({ ...rule, excludedMediaIds: [] })}>{t("清除媒体排除项")}</ActionButton></p>}
         <p className="dialog-hint">{t("规则实时匹配；选择父标签时包含全部后代标签的媒体。智能相册不能手动加入照片。")}</p><ActionButton type="button" className="ghost" disabled={busy || calculating || !(rule.tags.length||rule.tagFilters?.length)} onClick={()=>setPreviewEpoch((value)=>value+1)}>{t("重新计算预览")}</ActionButton>
         <div className="rule-preview" aria-live="polite"><p className="preview-status">{calculating?t("正在计算变更预览…"):preview?t("当前匹配 {0} 项", [preview.total]):t("请选择至少一个标签")}</p><p>{t("新增标签预计 +")}{preview?.added ?? '—'}{t("项")}</p><PreviewSamples items={preview?.addedSamples ?? []}/><p>{t("移除标签预计 −")}{preview?.removed ?? '—'}{t("项")}</p><PreviewSamples items={preview?.removedSamples ?? []}/></div>
         {existing?.manualCoverMediaId && <p className="dialog-hint">{preview?.coverRetained === false ? t("当前封面不再符合新规则，保存后将回退到最新匹配照片。") : t("规则改变后封面不再匹配时，会回退为最新匹配照片。")}</p>}
-      </>}<label className="check-label album-type-choice"><input type="checkbox" checked={!smart} disabled={busy || Boolean(existing)} onChange={()=>setSmart(false)}/>{t("普通相册")}</label>      {!smart && <div className="ordinary-album-options" role="region" aria-label={t("普通相册标签")}><label>{t("相册标签")}</label><p className="dialog-hint">{t("为相册内所有媒体增加普通标签，目录标签由目录设置管理。")}</p><ProgressiveTagList className="rule-tag-options" resetKey="ordinary" items={occurrences.filter(tag=>!tag.blocked&&!tag.directory)} leading={<>{tagIds.map(id=><label key={'legacy:'+id}><input type="checkbox" checked onChange={()=>setTagIds(ids=>ids.filter(item=>item!==id))}/>{tags.find(tag=>tag.id===id)?.name}{t('（所有路径）')}</label>)}{tagPaths.filter(path=>!occurrences.some(tag=>JSON.stringify(tag.pathIds)===JSON.stringify(path))).map(path=><label key={JSON.stringify(path)}><input type="checkbox" checked onChange={()=>setTagPaths(paths=>paths.filter(row=>row!==path))}/>{path.map(id=>tags.find(tag=>tag.id===id)?.name??t('已删除标签')).join(' > ')}</label>)}</>} renderItem={tag=><label key={tag.key}><input type="checkbox" checked={tagPaths.some(path=>JSON.stringify(path)===JSON.stringify(tag.pathIds))} onChange={event=>setTagPaths(paths=>event.target.checked?[...paths,tag.pathIds]:paths.filter(path=>JSON.stringify(path)!==JSON.stringify(tag.pathIds)))}/>{tag.pathIds.map(id=>tags.find(tag=>tag.id===id)?.name).join(' > ')}</label>}/></div>}{error && <p className="form-error" role="alert">{translateMessage(error)}</p>}
+      </>}<label className="check-label album-type-choice"><input type="checkbox" checked={!smart} disabled={busy || Boolean(existing)} onChange={()=>setSmart(false)}/>{t("普通相册")}</label>      {!smart && <div className="ordinary-album-options" role="region" aria-label={t("普通相册标签")}><label>{t("相册标签")}</label><p className="dialog-hint">{t("为相册内所有媒体增加普通标签，目录标签由目录设置管理。")} {t('移除设置中的标签后，已经写入媒体的标签会保留。')}</p>{tagField('ordinary',t('搜索相册标签'))}</div>}{error && <p className="form-error" role="alert">{translateMessage(error)}</p>}
     </div><div className="dialog-footer library-dialog-actions"><ActionButton type="button" className="ghost" disabled={busy} onClick={onClose}>{t("取消")}</ActionButton><ActionButton type="submit" className="primary" disabled={busy || Boolean(smart && (calculating || !preview))}>{busy ? t("保存中…") : t("保存")}</ActionButton></div>
-  </ActionForm>{picker && existing && <CoverPicker key={existing.id} album={existing} rule={smart ? rule : undefined} initialSelection={coverId} onSelect={(id,media) => { setCoverId(id); setCoverImage(media ?? existing.cover); setCoverEdited(true); }} onClose={() => setPicker(false)} onSaved={onSaved} />}</div>;
+  </ActionForm>{createTag&&<TagEditor tag="create" initialName={createTag.name} parentId={createTag.parent?.id}
+    tags={catalog.filter(tag=>!tag.blocked&&!tag.catalogHidden&&!tag.directory)} onClose={()=>setCreateTag(null)}
+    onSaved={result=>selectCreatedTag(result,createTag)}/>}
+  {picker && existing && <CoverPicker key={existing.id} album={existing} rule={smart ? rule : undefined} initialSelection={coverId} onSelect={(id,media) => { setCoverId(id); setCoverImage(media ?? existing.cover); setCoverEdited(true); }} onClose={() => setPicker(false)} onSaved={onSaved} />}</div>;
 }
 function PreviewSamples({ items }: { items: Media[] }) { return <div className="preview-samples">{Array.from({length:5},(_,index)=>items[index]?<img key={items[index]!.id} src={window.lumina.mediaUrl('thumbnail',items[index]!.id)} alt={t("变更预览")}/>:<span className="sample-placeholder" aria-hidden="true" key={`empty-${index}`}/>)}</div>; }
 

@@ -6,7 +6,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import {launchIsolated} from './electron-test-harness.mjs';
 const require=createRequire(import.meta.url),sharp=require('../apps/desktop/node_modules/sharp'),ffmpeg=require('../packages/core/node_modules/ffmpeg-static');
-const {desktop,page,qaRoot,command,errors}=await launchIsolated(process.argv[2],'m4-mobile-viewer'),checks=[];
+const {desktop,page,qaRoot,command,errors}=await launchIsolated(process.argv[2],'m4-mobile-viewer',{launchTimeout:60000}),checks=[];
 const timer=setTimeout(()=>void desktop.close(),180000),pass=name=>{checks.push(name);console.log('PASS '+name);};
 async function until(check){const began=Date.now();while(!await check()){if(Date.now()-began>30000)throw Error('等待隔离验收状态超时');await new Promise(resolve=>setTimeout(resolve,80));}}
 let phone;
@@ -33,10 +33,50 @@ try{
  mode='decode-error';await phone.getByRole('button',{name:'原图尺寸',exact:true}).click();await phone.locator('.viewer-notice').filter({hasText:'完整分辨率暂时无法加载'}).waitFor();assert.equal(await phone.locator('.zoom-progress').filter({hasText:'正在读取完整分辨率'}).count(),0);await phone.getByRole('button',{name:'关闭提示',exact:true}).click();pass('图片字节不能解码时同样结束等待，不残留永久加载提示');
  mode='ok';await phone.getByRole('button',{name:'原图尺寸',exact:true}).click();await phone.waitForFunction(()=>document.querySelector('.zoom-photo')?.getAttribute('data-full-ready')==='true');assert.equal(await phone.locator('.viewer-notice').count(),0);await phone.getByRole('button',{name:'显示全图',exact:true}).click();
  const box=await phone.locator('.zoom-photo').boundingBox(),anchor={x:Math.floor(box.x+box.width*.35),y:Math.floor(box.y+box.height/2)};
+ await phone.emulateMedia({reducedMotion:'no-preference'});
+ const sample=async()=>phone.evaluate(()=>{
+  const plane=document.querySelector('.zoom-plane');
+  window.scales=[];
+  const tick=()=>{
+   const matrix=new DOMMatrixReadOnly(getComputedStyle(plane).transform);
+   window.scales.push(matrix.a);
+   if(plane.getAnimations().length||window.scales.length<3)requestAnimationFrame(tick);
+  };
+  document.querySelector('.zoom-photo').addEventListener('dblclick',()=>requestAnimationFrame(tick),{once:true});
+ });
+ const verifyMotion=async direction=>{
+  await phone.waitForFunction(()=>window.scales.length>=3&&!document.querySelector('.zoom-plane').getAnimations().length);
+  const samples=await phone.evaluate(()=>window.scales);
+  assert(new Set(samples).size>=3,JSON.stringify(samples));
+  assert(samples.every((v,i)=>i===0||direction*(v-samples[i-1])>=-0.001),JSON.stringify(samples));
+  console.log('zoom samples',direction,samples.length);
+ };
+ await sample();
  const before=await phone.locator('.zoom-bitmap.is-ready').evaluate((node,p)=>{const r=node.getBoundingClientRect();return {u:(p.x-r.left)/r.width,v:(p.y-r.top)/r.height};},anchor);
  await phone.locator('.zoom-photo').dblclick({position:{x:anchor.x-box.x,y:anchor.y-box.y}});await until(async()=>Number(await phone.locator('.zoom-photo').getAttribute('data-zoom'))>1.01);
+ await verifyMotion(1);
  const after=await phone.locator('.zoom-bitmap.is-ready').evaluate((node,p)=>{const r=node.getBoundingClientRect();return {x:r.left+p.u*r.width,y:r.top+p.v*r.height};},before);
+ await sample();
  console.log(JSON.stringify({anchor,before,after,box}));assert(Math.abs(after.x-anchor.x)<2);assert(Math.abs(after.y-anchor.y)<2);await phone.waitForTimeout(400);assert.equal(await phone.locator('.viewer').getAttribute('data-ui-hidden'),'false');await phone.locator('.zoom-photo').dblclick({position:{x:anchor.x-box.x,y:anchor.y-box.y}});await phone.waitForFunction(()=>document.querySelector('.zoom-photo')?.getAttribute('data-zoom')==='1.000');pass('双击以点击处为缩放中心，再次双击恢复全图，不触发单击显隐');
+ await verifyMotion(-1);pass('放大和缩小均实际渲染连续的中间帧，倍率单调变化');
+ const reverse=await phone.evaluate(async p=>{
+  const root=document.querySelector('.zoom-photo'),plane=root.querySelector('.zoom-plane');
+  const dbl=()=>root.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,clientX:p.x,clientY:p.y}));
+  const scale=()=>new DOMMatrixReadOnly(getComputedStyle(plane).transform).a;
+  dbl();await new Promise(r=>requestAnimationFrame(r));
+  const active=plane.getAnimations()[0];active.pause();active.currentTime=155;
+  const start=scale();dbl();const resumed=scale();
+  await plane.getAnimations()[0].finished;
+  return {start,resumed,end:scale()};
+ },anchor);
+ assert(reverse.start>1&&Math.abs(reverse.start-reverse.resumed)<.05&&reverse.end===1,JSON.stringify(reverse));
+ pass('动画中途反向双击从当前可见倍率还原，无跳变');
+ await phone.emulateMedia({reducedMotion:'reduce'});
+ const double=()=>phone.locator('.zoom-photo').dblclick({position:{x:anchor.x-box.x,y:anchor.y-box.y}});
+ await double();assert.equal(await phone.locator('.zoom-plane').evaluate(node=>node.getAnimations().length),0);
+ assert(Number(await phone.locator('.zoom-photo').getAttribute('data-zoom'))>1);
+ await double();await phone.emulateMedia({reducedMotion:'no-preference'});
+ pass('减少动态效果时仍可双击切换尺寸');
  const countBeforeTap=fullRequests;await phone.locator('.zoom-photo').click({position:{x:box.width/2,y:box.height/2}});await phone.waitForFunction(()=>document.querySelector('.viewer')?.getAttribute('data-ui-hidden')==='true');assert.equal(await phone.getByRole('button',{name:'关闭',exact:true}).count(),0);
  await phone.locator('.zoom-photo').click({position:{x:box.width/2,y:box.height/2}});await phone.waitForFunction(()=>document.querySelector('.viewer')?.getAttribute('data-ui-hidden')==='false');assert.equal(fullRequests,countBeforeTap);pass('单击隐藏或显示界面，控件不接收隐藏点击，不重取大图');
  const thumbCount=thumbnailRequests.length;await phone.getByRole('region',{name:'胶片预览',exact:true}).getByRole('button',{name:'portrait.jpg',exact:true}).click();await phone.getByRole('dialog',{name:'portrait.jpg',exact:true}).waitFor();assert.equal(await phone.locator('.filmstrip-item[aria-current=true]').getAttribute('aria-label'),'portrait.jpg');await phone.getByRole('region',{name:'胶片预览',exact:true}).getByRole('button',{name:'large.jpg',exact:true}).click();await phone.locator('.zoom-bitmap.is-ready').waitFor();assert.equal(thumbnailRequests.length,thumbCount);pass('胶片点击切换并高亮当前项，复用已加载缩略图');

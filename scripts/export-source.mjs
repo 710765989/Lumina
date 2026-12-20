@@ -12,7 +12,7 @@ try{await access(target);throw new Error('输出目录已存在，请使用新�
 const roots=['apps','packages','scripts','docs'];
 const rootFiles=['.gitignore','.gitattributes','README.md','README.en.md','README.ja.md','THIRD_PARTY_NOTICES.md','package.json','pnpm-lock.yaml','pnpm-workspace.yaml','tsconfig.base.json','tsconfig.json'];
 const excluded=new Set(['node_modules','dist','release','release-verify','build-staging','data','cache','media-cache','thumbnails','previews','user-data','tmp','output','coverage','.git','.codex','.agents','.workbuddy','.vscode','.idea']);
-const codeTypes=new Set(['.ts','.tsx','.mjs','.cmd','.nsh','.ps1','.py','.json','.yaml','.yml','.md','.css','.html']);
+const codeTypes=new Set(['.ts','.tsx','.mjs','.cmd','.nsh','.ps1','.py','.json','.yaml','.yml','.md','.css','.html','.webmanifest']);
 const assets=new Set(['packages/core/src/data/LICENSE-node-forge.txt','packages/core/src/data/LICENSE-hash-wasm.txt','apps/desktop/assets/lumina-album-icon.ico','apps/desktop/assets/lumina-album-icon.png','apps/desktop/renderer/public/lumina-album-icon-256.png','docs/images/gallery-browsing.gif','docs/images/tag-search.gif']);
 const files=[];
 async function collect(relative){
@@ -23,7 +23,8 @@ async function collect(relative){
   for(const entry of (await readdir(full)).sort())await collect(`${relative}/${entry}`);return;
  }
  if(!info.isFile()||relative.endsWith('.tsbuildinfo'))return;
- if(!rootFiles.includes(relative)&&!codeTypes.has(path.extname(relative))&&!assets.has(relative))return;
+ const decoderNotice=relative.startsWith('packages/core/src/data/image-decoder-notices/');
+ if(!rootFiles.includes(relative)&&!codeTypes.has(path.extname(relative))&&!assets.has(relative)&&!decoderNotice)return;
  const bytes=await readFile(full);
  if(bytes.subarray(0,16).toString().startsWith('SQLite format 3'))throw new Error(`发现数据库：${relative}`);
  if(!assets.has(relative)){

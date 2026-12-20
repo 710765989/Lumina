@@ -28,7 +28,7 @@ export function sanitizeRestoredDatabase(file:string){
    db.prepare("UPDATE tasks SET status='paused' WHERE status IN('running','queued')").run();
    const row=db.prepare("SELECT value_json AS value FROM settings WHERE key='organization'").get() as {value:string}|undefined;
    db.prepare("INSERT OR REPLACE INTO settings(key,value_json) VALUES('organization',?)").run(JSON.stringify({...row?JSON.parse(row.value):{},watch:false,syncHidden:false}));
-   db.exec("DELETE FROM windows_visibility_queue;DELETE FROM cache_inventory;DELETE FROM settings WHERE key IN('task-history-policy','task-history-archives','backup-last','restore-pending')");
+   db.exec("DELETE FROM windows_visibility_queue;DELETE FROM cache_inventory;DELETE FROM settings WHERE key IN('task-history-policy','task-history-archives','backup-last','restore-pending','public-access-preferences','public-access-proxy-hash')");
    db.exec('UPDATE trash_entries SET expires_at=NULL');
   })();
   db.pragma('wal_checkpoint(TRUNCATE)');

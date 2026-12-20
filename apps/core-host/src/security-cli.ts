@@ -6,7 +6,7 @@ let piped:AsyncIterator<string>|undefined;let pipedReader:ReturnType<typeof crea
 import {createInterface} from 'node:readline/promises';
 import {openDatabase,closeDatabase} from '@lumina/storage';
 import {LibraryService} from '@lumina/core';
-import {acquireCoreLease} from '@lumina/core';
+import {activeDatabase,acquireCoreLease} from '@lumina/core';
 import {connectSecurityPipe} from '@lumina/core';
 let language='zh-CN';const text=(value:string)=>language==='en'?m3SecurityMessages[value]?.[0]??value:language==='ja'?m3SecurityMessages[value]?.[1]??value:value;
 async function prompt(label:string,secret=false){label=text(label);
@@ -19,8 +19,9 @@ async function main(){
  if(options.help){console.log('Lumina-cli status | accounts list/enable/disable | root reset-password/set-role/unlock-vault | audit list/export | index check/rebuild | export metadata\n--data <path> --lang <zh-CN|en|ja> --username <name> --directory <path> --role <admin|member> --query <text> --result <success|denied|failed> --offset <n> --limit <1..100> --from <YYYY-MM-DD> --to <YYYY-MM-DD> --yes\n'+text('恢复码和密码在提示后输入，不要写进命令行。'));return;}
  const userData=values.data??path.join(process.env.APPDATA??process.cwd(),'Lumina');
  if(values.lang)language=values.lang;else try{language=JSON.parse(readFileSync(path.join(userData,'ui-language.json'),'utf8')).language;}catch{}
- const database=path.join(userData,'data','lumina.db');let service:LibraryService|undefined,release:(()=>void)|undefined,db:ReturnType<typeof openDatabase>|undefined;
- async function request(command:unknown){const live=await connectSecurityPipe(database,command);if(live.connected)return live.data;if(!service){if(!existsSync(database))throw new Error('找不到图库数据库，请用 --data 指定现有用户数据目录');release=acquireCoreLease(database);db=openDatabase(database);service=new LibraryService(db,undefined,{maintenanceOnly:true});}return service.handle(command);}
+ const profile=path.resolve(userData,'data','lumina.db');let service:LibraryService|undefined,release:(()=>void)|undefined,db:ReturnType<typeof openDatabase>|undefined;
+ async function request(command:unknown){const live=await connectSecurityPipe(profile,command);if(live.connected)return live.data;if(!service){release=acquireCoreLease(profile);const database=await activeDatabase(profile);if(!existsSync(database))throw new Error('找不到图库数据库，请用 --data 指定现有用户数据目录');if(database!==profile){const first=release,second=acquireCoreLease(database);release=()=>{second();first();};}
+ db=openDatabase(database);service=new LibraryService(db,undefined,{profileDatabase:profile,maintenanceOnly:true});}return service.handle(command);}
  try{
   if(group==='status'){const value=await request({type:'security.status'});console.log(JSON.stringify({configured:value.configured,signInEnabled:value.enabled},null,2));return;}
   const recoveryCode=await prompt('账号救援恢复码：',true);const list=await request({type:'recovery.accounts',recoveryCode});

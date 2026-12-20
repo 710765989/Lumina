@@ -1,0 +1,22 @@
+/* Keep the native popup. The text and the outer edge of the chevron use one inset. */
+:root {
+  --select-inset: 10px;
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='m1 1.5 5 5 5-5' fill='none' stroke='%23556882' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+html[data-theme="dark"], .media-viewer, .viewer {
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='m1 1.5 5 5 5-5' fill='none' stroke='%23b8c9df' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+@media not all and (forced-colors: active) {
+  select:not([multiple]):not([size]) {
+    -webkit-appearance: none;
+    appearance: none;
+    /* Preserve the arrow when themes, focus and disabled states set background. */
+    padding-inline: var(--select-inset) calc(var(--select-inset) + 12px + 8px) !important;
+    background-image: var(--select-chevron) !important;
+    background-repeat: no-repeat !important;
+    background-size: 12px 8px !important;
+    background-position: right var(--select-inset) center !important;
+    text-overflow: ellipsis;
+  }
+}

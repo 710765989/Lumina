@@ -25,3 +25,21 @@ it('pauses active work when the last authorized phone leaves and invalidates cha
   playback.prepare('phone','video','third');await Promise.resolve();t.db.prepare("UPDATE media SET fingerprint='changed' WHERE id='video'").run();expect(playback.status('phone','video','third')).toBeUndefined();expect(pause).toHaveBeenCalledTimes(3);
  }finally{playback.close();await t.close();}
 });
+
+it('shares a remux between phones, isolates full conversions and cancels the last lease only',async()=>{
+ const t=await fixture();
+ let stopped=false;
+ const remux=vi.fn((_id:string,signal:AbortSignal)=>new Promise<{cachePath:string}>((_,reject)=>{
+  signal.addEventListener('abort',()=>{stopped=true;reject(Error('cancelled'));});
+ }));
+ const prepare=vi.fn(async()=>({cachePath:t.file})),pause=vi.fn(),playback=new LanPlayback(t.db,{prepare,pause,remux});
+ try{
+  playback.prepare('one','video','a',true);playback.prepare('two','video','b',true);
+  await Promise.resolve();expect(remux).toHaveBeenCalledTimes(1);
+  playback.prepare('one','video','c');await Promise.resolve();
+  expect(stopped).toBe(false);expect(prepare).toHaveBeenCalledTimes(1);
+  playback.pause('one','video','a');expect(playback.status('one','video','c')).toBeDefined();
+  playback.pause('two','video','b');expect(stopped).toBe(true);
+  expect(pause).not.toHaveBeenCalled();
+ }finally{playback.close();await t.close();}
+});

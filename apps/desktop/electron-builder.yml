@@ -11,12 +11,18 @@ extraFiles:
   - from: assets/Lumina-cli.cmd
     to: Lumina-cli.cmd
 asarUnpack:
+  - dist/advanced-image-worker.cjs
+  - dist/image-decoders/**
   - dist/japanese-worker.cjs
   - dist/secure-kdf-worker.cjs
   - dist/japanese-dict/**
   - node_modules/better-sqlite3/**
   - node_modules/@img/**
   - node_modules/sharp/**
+  - node_modules/color/**
+  - node_modules/detect-libc/**
+  - node_modules/is-arrayish/**
+  - node_modules/simple-swizzle/**
   - node_modules/ffmpeg-static/**
 win:
   icon: assets/lumina-album-icon.ico

@@ -63,8 +63,8 @@ export function AlbumChoiceDialog({albums,onClose,onChoose}:{albums:Album[];onCl
  return <div className="dialog-backdrop" onClick={onClose}><section ref={dialogRef} className="tag-dialog" role="dialog" aria-modal="true" aria-label={t("选择相册")} onClick={event=>event.stopPropagation()}><div className="dialog-head"><strong>{t("选择相册")}</strong></div><div className="album-picker-list">{albums.map(album=><ActionButton key={album.id} className="album-picker-item" onClick={()=>{onChoose(album.id);onClose();}}><span><strong>{album.name}</strong><small>{album.description||t("暂无描述")}</small></span></ActionButton>)}</div><div className="dialog-footer"><ActionButton className="ghost" onClick={onClose}>{t("取消")}</ActionButton></div></section></div>;
 }
 
-export function LibraryConfirmDialog({ title, description, onClose, onConfirm, confirmLabel=t("确认删除") }: {
-  title: string; description: string; onClose: () => void; onConfirm: () => Promise<void>; confirmLabel?:string;
+export function LibraryConfirmDialog({ title, description, children, onClose, onConfirm, confirmLabel=t("确认删除") }: {
+  title: string; description: string; children?: React.ReactNode; onClose: () => void; onConfirm: () => Promise<void>; confirmLabel?:string;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -72,7 +72,7 @@ export function LibraryConfirmDialog({ title, description, onClose, onConfirm, c
   const confirmRef=useRef<HTMLButtonElement>(null);
   useEffect(()=>{if(!busy)confirmRef.current?.focus();},[busy]);
   return <div className="dialog-backdrop" onClick={() => { if (!busy) onClose(); }}><section ref={dialogRef} className="tag-dialog" role="dialog" aria-modal="true" aria-label={title} onClick={(event) => event.stopPropagation()}>
-    <div className="dialog-head"><strong>{title}</strong></div><div className="library-fields"><p className="dialog-description">{description}</p>{error && <p className="form-error" role="alert">{translateMessage(error)}</p>}</div>
+    <div className="dialog-head"><strong>{title}</strong></div><div className="library-fields"><p className="dialog-description">{description}</p>{children}{error && <p className="form-error" role="alert">{translateMessage(error)}</p>}</div>
     <div className="dialog-footer library-dialog-actions"><ActionButton className="ghost" disabled={busy} onClick={onClose}>{t("取消")}</ActionButton><ActionButton className="ghost" disabled={busy} onClick={async () => {
       setBusy(true); setError(''); try { await onConfirm(); onClose(); } catch (reason) { setError(userErrorMessage(reason)); } finally { setBusy(false); }
     }} ref={confirmRef}>{busy ? t("处理中…") : confirmLabel}</ActionButton></div>

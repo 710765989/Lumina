@@ -1,6 +1,6 @@
 {
   "name": "@lumina/storage",
-  "version": "2.0.0",
+  "version": "2.4.28",
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
@@ -10,7 +10,3 @@
     "better-sqlite3": "^11.7.0"
   }
 }
-
-
-
-

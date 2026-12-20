@@ -27,3 +27,7 @@ hash-wasm 4.12.0（MIT，https://github.com/Daninet/hash-wasm/tree/v4.12.0）提
 ## node-forge 1.4.4
 
 Used to issue local HTTPS certificates. Distributed under BSD-3-Clause (the BSD option of its dual license). Source: https://github.com/digitalbazaar/forge . Full notice: packages/core/src/data/LICENSE-node-forge.txt. TLS validation and transport use Node.js/OpenSSL.
+
+## Optional-format image decoding (bundled in 2.2.0)
+
+libraw-wasm 1.6.0 and libheif-js 1.23.7 provide offline RAW/HEIF decoding in short-lived workers. Wrapper and underlying library licenses are distinct. Complete retained notices and rebuild/source references are in packages/core/src/data/image-decoder-notices and dist/image-decoders/notices in the runtime. External .wasm modules remain replaceable. No sample photographs are distributed in the runtime. The original media files are not rewritten.

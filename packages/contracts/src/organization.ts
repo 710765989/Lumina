@@ -1,3 +1,4 @@
+import {watermarkSchema} from './watermark.js';
 import {tagPathSchema,tagSearchFields,tagFilterSchema} from './tag-path.js';
 import { z } from 'zod';
 
@@ -42,7 +43,7 @@ export const organizationCommandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('tasks.page'), filter:z.enum(['all','pending','completed','failed']).default('all'),limit:z.number().int().min(1).max(200).default(10), offset:z.number().int().min(0).default(0) }),
   z.object({ type: z.literal('tasks.activity') }),
   z.object({ type:z.literal('tasks.historyPreview') }),
-  z.object({ type:z.literal('tasks.clearHistory'),includeFailed:z.boolean().default(false),taskIds:z.array(id).max(100000).optional() }),
+  z.object({ type:z.literal('tasks.clearHistory'),includeFailed:z.boolean().default(false),includePending:z.boolean().default(false),taskIds:z.array(id).max(100000).optional() }),
   z.object({ type: z.literal('media.nameSuggestions'), searchLanguage:z.enum(['zh-CN','en','ja']).optional(),query:z.string().trim().min(1).max(200), limit:z.number().int().min(1).max(8).default(8) }),
   z.object({ type: z.literal('similar.list'), level:z.enum(['strict','standard','relaxed']).default('standard') }),
   z.object({ type: z.literal('similar.cleanupPreview'), level:z.enum(['strict','standard','relaxed']).default('standard'), keepLargest:z.boolean().default(true), removeIds:z.array(id).max(100000).optional() }),
@@ -78,17 +79,20 @@ export const organizationCommandSchema = z.discriminatedUnion('type', [
   z.object({type:z.literal('cache.settings')}),
   z.object({type:z.literal('cache.setupPreview'),directory:z.string().min(1).max(4096),libraryPath:z.string().min(1).max(4096)}),
   z.object({type:z.literal('cache.setup'),directory:z.string().min(1).max(4096),libraryPath:z.string().min(1).max(4096)}),
-  z.object({type:z.literal('cache.movePreview'),directory:z.string().min(1).max(4096)}),
+  z.object({type:z.literal('cache.movePreview'),directory:z.string().min(1).max(4096),requestId:z.string().uuid().optional()}),
+  z.object({type:z.literal('cache.movePreviewStatus'),requestId:z.string().uuid()}),
+  z.object({type:z.literal('cache.cancelMovePreview'),requestId:z.string().uuid()}),
   z.object({type:z.literal('cache.move'),token:z.string().uuid()}),
   z.object({type:z.literal('imports.settings')}),
   z.object({type:z.literal('imports.discard'),token:z.string().uuid()}),
   z.object({type:z.literal('imports.configure'),directory:z.string().max(4096),skipPrompt:z.boolean()}),
   z.object({type:z.literal('imports.preview'),sources:z.array(z.string().min(1).max(4096)).min(1).max(10000)}),
+  z.object({type:z.literal('imports.resolveRemoved'),token:z.string().uuid(),restore:z.boolean()}),
   z.object({type:z.literal('imports.conflicts'),token:z.string().uuid(),directory:z.string().min(1).max(4096)}),
   z.object({type:z.literal('imports.start'),token:z.string().uuid(),directory:z.string().min(1).max(4096),remember:z.boolean().default(false),conflictPolicy:z.enum(['rename','skip','overwrite']).default('rename'),conflictToken:z.string().uuid().optional()}),
   z.object({ type: z.literal('organization.settings') }),
   z.object({ type: z.literal('organization.configure'), retentionDays: z.union([z.literal(7), z.literal(30), z.literal(90), z.null()]), expiryAction: z.enum(['system', 'permanent']), watch: z.boolean(), deleteMode: z.enum(['software', 'system', 'permanent']), syncHidden: z.boolean().default(false), idleSlideshowMinutes:z.union([z.literal(0),z.literal(5),z.literal(10),z.literal(30)]).default(0) }),
-  z.object({ type: z.literal('jobs.start'),includeHidden:z.boolean().optional(),rootId:id.optional(), kind: z.enum(['duplicates', 'similar', 'geo', 'export', 'tags','delete','restore','purge','visibility']), mediaIds: z.array(id).max(100000).optional(), albumId: id.optional(), deleteMode:z.enum(['software','system','permanent']).default('software'),hidden:z.boolean().default(true),syncOnly:z.boolean().optional(),unhideTags:z.record(z.array(id).max(1000)).optional(),cleanup:z.object({allowDeleteAll:z.boolean().default(false),kind:z.enum(['duplicates','similar']),revision:z.string(),keepIds:z.array(id).default([]),hash:z.string().optional(),level:z.enum(['strict','standard','relaxed']).default('standard'),keepLargest:z.boolean().default(true),removeIds:z.array(id).optional()}).optional(), pathIds:tagPathSchema.optional(),replaceLegacy:z.boolean().optional(),resolveTagPath:z.boolean().optional(),tagBranch:z.boolean().optional(),tagName:z.string().trim().min(1).max(100).optional(), tagAction:z.enum(['add','remove']).default('add'), directory: z.string().min(1).max(4096).optional(), naming: z.enum(['original', 'date', 'custom']).default('original'), prefix: z.string().trim().min(1).max(80).regex(/^[^<>:"/\\|?*\x00-\x1f]+$/u).default('Lumina'), folders: z.boolean().default(false), byAlbum: z.boolean().default(false), stripGps: z.boolean().default(false), xmp: z.boolean().default(false) }),
+  z.object({ type: z.literal('jobs.start'),includeHidden:z.boolean().optional(),rootId:id.optional(), kind: z.enum(['duplicates', 'similar', 'geo', 'export', 'tags','delete','restore','purge','visibility']), mediaIds: z.array(id).max(100000).optional(), albumId: id.optional(), deleteMode:z.enum(['software','system','permanent']).default('software'),hidden:z.boolean().default(true),syncOnly:z.boolean().optional(),unhideTags:z.record(z.array(id).max(1000)).optional(),cleanup:z.object({allowDeleteAll:z.boolean().default(false),kind:z.enum(['duplicates','similar']),revision:z.string(),keepIds:z.array(id).default([]),hash:z.string().optional(),level:z.enum(['strict','standard','relaxed']).default('standard'),keepLargest:z.boolean().default(true),removeIds:z.array(id).optional()}).optional(), pathIds:tagPathSchema.optional(),replaceLegacy:z.boolean().optional(),resolveTagPath:z.boolean().optional(),tagBranch:z.boolean().optional(),tagName:z.string().trim().min(1).max(100).optional(), tagAction:z.enum(['add','remove']).default('add'), directory: z.string().min(1).max(4096).optional(), naming: z.enum(['original', 'date', 'custom']).default('original'), prefix: z.string().trim().min(1).max(80).regex(/^[^<>:"/\\|?*\x00-\x1f]+$/u).default('Lumina'), folders: z.boolean().default(false), byAlbum: z.boolean().default(false), stripGps: z.boolean().default(false), xmp: z.boolean().default(false),watermark:watermarkSchema.optional() }),
   z.object({ type: z.literal('jobs.control'), id, action: z.enum(['pause', 'resume', 'cancel', 'retry']) }),
   z.object({ type: z.literal('jobs.result'), id, ...paging }),
   z.object({ type: z.literal('duplicates.list') }),

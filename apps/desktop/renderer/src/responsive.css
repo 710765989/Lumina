@@ -1,0 +1,173 @@
+/* Main-window dimensions are logical CSS pixels. Only the pane containing
+   data scrolls; title bar, navigation and controls stay in reach. */
+@media (max-width: 1150px), (max-height: 720px) {
+  .app-body { --page-inset: clamp(14px, 2.4vw, 26px); }
+  .main .content { padding: 18px var(--page-inset); min-width: 0; }
+  .main .library-content { padding-bottom: 0; }
+  .app-body :is(.section-head,.section-actions,.row-actions,.album-toolbar,.organization-footer,.batch-bar,.home-view-toolbar,.directory-pagination,.task-pagination) {
+    flex-wrap: wrap;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .app-body .section-head { align-items: center; gap: 10px 14px; }
+  .app-body .section-head>div { min-width: 0; }
+  .app-body .section-head h2 { font-size: 21px; overflow-wrap: anywhere; }
+  .app-body .section-head p { overflow-wrap: anywhere; }
+  .app-body .section-actions { gap: 7px; }
+  .app-body .section-actions>button,.app-body .row-actions>button { max-width: 100%; }
+  .main .library-content .selection-bar {
+    flex: none; max-width: none; gap: 8px;
+    margin: 10px calc(-1 * var(--page-inset)) 0;
+    padding: 10px var(--page-inset);
+  }
+  .app-body .selection-bar>button { padding: 7px 11px; }
+  .app-body .organization-footer { padding: 10px var(--page-inset); }
+  .app-body .selection-context { min-width: 0; max-width: 100%; }
+  .app-body .selection-context>div { flex-wrap: wrap; }
+  .app-body .home-view-toolbar .sort-label { min-width: 108px; padding-inline: 10px; }
+  .app-body .home-view-toolbar .view-select { min-width: 0; max-width: 100%; }
+  .app-body .page-actions { flex-wrap: wrap; min-width: 0; max-width: 100%; gap: 8px; }
+  .main .library-browser { gap: 10px; }
+  .app-body .library-time-axis { flex-basis: 70px; padding-left: 5px; }
+  .app-body .axis-body { gap: 1px; }
+  .app-body .search-builder { min-width: 0; max-width: 100%; flex-wrap: wrap; row-gap: 5px; }
+  .app-body .search-input-wrap { min-width: min(110px,100%); }
+  .main :is(.task-row,.root-row) { gap: 10px; flex-wrap: wrap; }
+  .main .task-panel .task-row>.section-actions,.main .root-row .row-actions { flex: 0 1 auto; }
+  .app-body .task-main,.main .root-row>div:first-child { flex: 1 1 240px; }
+  .main :is(.settings-panel,.organization-settings,.task-panel,.general-settings-stack,.account-settings,.general-setting-body) { min-width: 0; }
+  .main .album-media-page .section-head .album-page-heading { flex: 1 1 160px; }
+  .main .organization-page { gap: 12px; }
+  .main .empty { padding: 32px 14px; align-content: center; }
+  .main .library-browser>.empty { overflow: auto; align-content: safe center; }
+  .dialog-backdrop :is(.dialog-head,.dialog-footer,.section-actions) { flex-wrap: wrap; gap: 8px; }
+  .dialog-backdrop :is(.dialog-head,.dialog-footer) { padding-inline: 16px; }
+  .dialog-backdrop :is(.library-fields,.directory-setup-body) { padding: 14px 16px; }
+  .dialog-backdrop :is(.tag-dialog,.directory-setup-dialog) { max-width: calc(100vw - 24px); max-height: calc(100dvh - 32px); }
+}
+
+@media (max-width: 999px) {
+  .app-body { --rail-width: 60px; }
+  .app-header { padding-left: 13px; gap: 14px; }
+  .app-header .sidebar-toggle { margin-left: 0; }
+  .app-body .sidebar.is-collapsed { width: var(--rail-width); flex-basis: var(--rail-width); padding-inline: 8px; }
+  .sidebar-veil { position: fixed; inset: var(--app-header-height) 0 0; z-index: 150; background: #10284942; border: 0; }
+  .app-body:has(>.sidebar-veil) { padding-left: var(--rail-width); }
+  .sidebar-veil+.sidebar { position: fixed; inset: var(--app-header-height) auto 0 0; z-index: 151; box-shadow: 8px 0 20px #12244c14; }
+  .app-body .main .organization-footer { gap: 7px; }
+  .main .organization-footer button { padding-inline: 10px; }
+  .main .general-setting>summary { padding: 15px 16px; }
+  .main .general-setting-body>:is(.settings-panel,.organization-settings,.task-panel) { padding: 16px; }
+  .main .account-management { grid-template-columns: minmax(0,1fr); gap: 14px; }
+  .main .account-list { display: grid; grid-template-columns: repeat(auto-fit,minmax(125px,1fr)); max-height: 180px; overflow: auto; }
+  .main .account-list button { overflow-wrap: anywhere; }
+  .main .account-form { max-width: none; }
+  .app-body .summary { gap: 9px; }
+  .app-body .summary>div { padding: 12px; }
+  .main .tag-management-row { flex-wrap: wrap; padding: 10px 12px; gap: 6px 9px; }
+  .main .tag-management-row>.tag-browse { flex: 1 1 130px; padding-block: 6px; }
+  .main .tag-management-row>.tag-detail-summary { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+  .main .tag-management-row>.section-actions { flex: 1 0 100%; justify-content: flex-end; }
+  .main .tag-management-row>.section-actions button { padding: 6px 10px; font-size: 12px; }
+  .main .tag-search-toolbar>.organization-search,.main .collection-media-browser>.collection-search { width: 100%; max-width: none; }
+  .main .duplicate-summary,.main .duplicate-group-head { flex-wrap: wrap; gap: 10px; }
+  .main .duplicate-summary>.section-actions { display: flex; }
+  .main .duplicate-summary>div { min-width: 0; max-width: 100%; }
+  .main .duplicate-group-head h3 { overflow-wrap: anywhere; }
+  .main .task-pagination,.main .directory-pagination { gap: 6px; }
+  .media-viewer .viewer-head { gap: 6px; }
+  .media-viewer .viewer-head>span { flex: none; }
+  .media-viewer .viewer-tools { gap: 4px; }
+  .media-viewer .viewer-tools button { padding-inline: 8px; }
+}
+
+@media (max-width: 819px), (min-width: 1000px) and (max-width: 1079px) {
+  .dialog-backdrop { padding: 12px; grid-template-columns: minmax(0,1fr); }
+  .dialog-backdrop .cover-picker-body { padding: 14px; gap: 12px; grid-template-columns: minmax(0,1fr); }
+  .dialog-backdrop .library-fields>* { min-width: 0; }
+  .dialog-backdrop .dialog-description { overflow-wrap: anywhere; }
+  .main .library-content .selection-bar .selection-context {
+    display: flex; align-items: center; justify-content: space-between; flex: 1 0 100%; flex-wrap: wrap; gap: 4px 8px;
+  }
+  .selection-bar .selection-context>small { margin: 0; }
+  .main .library-content .selection-bar>button { flex: 1 1 auto; margin: 0; min-width: 0; padding: 7px 8px; font-size: 13px; }
+  .app-body .organization-footer>span { flex: 1 0 100%; }
+  .main .library-heading .section-actions { flex: 0 1 auto; }
+  .main .library-heading .filter-group { width: 212px; flex: 0 0 auto; height: 36px; }
+  .main .library-heading .filter-group button { flex: 1; width: auto; font-size: 12px; }
+  .main .library-heading .page-summary { font-size: 12px; }
+  .main .section-head .section-actions>button { padding-inline: 11px; font-size: 13px; }
+  .app-body .home-view-toolbar { gap: 8px; }
+  .app-body .thumbnail-size { gap: 6px; }
+  .app-body .thumbnail-size input { width: clamp(76px,14vw,108px); }
+  .app-body .page-actions { margin-left: auto; }
+  .main .storage-report-grid { grid-template-columns: repeat(auto-fit,minmax(min(180px,100%),1fr)); max-height: 360px; }
+  .main .general-settings-stack { gap: 14px; }
+  .main .root-row { padding: 12px; }
+  .main .account-settings .section-head { gap: 9px; }
+  .main .organization-footer,.main .organization-batch { flex-wrap: wrap; }
+  .main .organization-footer>button { flex: 1 0 auto; }
+  .main .organization-footer>button:only-of-type { flex-grow: 0; }
+  .main-library .toast,.main-library .background-task-notice { bottom: 110px; }
+  .media-viewer .viewer-head { flex-wrap: wrap; height: auto; flex-basis: auto; min-height: 48px; padding-block: 7px; }
+  .media-viewer .viewer-tools { max-width: 100%; flex-wrap: wrap; justify-content: flex-end; }
+  .media-viewer .viewer-info { flex-basis: min(310px,52vw); width: min(310px,52vw); padding: 12px; }
+  .media-viewer .viewer-content:has(.viewer-info) .viewer-nav.next { right: calc(min(310px,52vw) + 6px); }
+  .media-viewer .viewer-controls { gap: 5px; padding: 5px 8px; }
+  .dialog-backdrop .directory-preview-samples { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .dialog-backdrop .directory-rule-row { grid-template-columns: minmax(0,1fr); }
+}
+
+@media (max-width: 659px) {
+  .app-header { gap: 10px; padding-right: 148px; }
+  .app-header .header-tools { gap: 4px; padding-right: 7px; }
+  .app-header .app-brand small { display: none; }
+  .main .section-head { gap: 8px; }
+  .main .section-head h2 { font-size: 19px; }
+  .main .library-browser { gap: 6px; }
+  .main .library-time-axis { flex: 0 0 65px; }
+  .main .home-view-toolbar .sort-label { min-width: 92px; padding-inline: 8px; }
+  .main .home-view-toolbar :is(.view-select,.sort-label) { font-size: 12px; }
+  .main .home-view-toolbar .view-select { --select-inset: 10px; }
+  .main .home-view-toolbar .sort-direction { width: 30px; min-width: 30px; padding: 0; }
+  .main .home-view-toolbar .page-actions { gap: 6px; }
+  .app-body .content .album-card-grid,.app-body .geo-page .place-card-grid { grid-template-columns: repeat(auto-fill,minmax(min(194px,100%),1fr)); gap: 10px; }
+  .app-body .tag-search-toolbar { gap: 8px; }
+  .main .public-access .public-fields { grid-template-columns: minmax(0,1fr); }
+  .main .import-path-row { flex-wrap: wrap; }
+  .main .import-path-row>input { flex: 1 1 160px; }
+  .main .section-head :is(input,select) { max-width: 100%; min-width: 0; }
+  .main .account-list,.main .account-edit-section { min-width: 0; }
+  .main .lan-config>label:first-child { min-width: min(186px,100%); }
+  .main .lan-config select { min-width: 0; }
+  .main .tag-management-row .section-actions { gap: 6px; }
+  .main .import-path-row>button { max-width: 100%; white-space: normal; }
+}
+@media (max-width: 585px) {
+  .main .library-heading>div:first-child { display: flex; align-items: baseline; gap: 12px; }
+  .main .library-heading .section-actions { flex: 1 0 100%; }
+  .main .library-heading .filter-group { flex: 1; }
+  .app-header .app-brand strong { display: none; }
+  .app-header { padding-right: max(140px, calc(100vw - env(titlebar-area-width,100vw) + 6px)); }
+}
+@media (max-height: 640px) {
+  .app-body .sidebar { padding-top: 8px; }
+  .app-body .sidebar nav { gap: 2px; margin-bottom: 5px; }
+  .app-body .sidebar .nav-item { min-height: 33px; padding-block: 5px; }
+  .app-body .sidebar .sidebar-divider { min-height: 20px; padding-block: 0; }
+  .app-body .sidebar .sidebar-bottom { padding-bottom: 6px; }
+  .app-body .sidebar .sidebar-storage-icon { height: 32px; }
+  .app-body .sidebar .storage-card { gap: 2px; padding-block: 7px; }
+  .app-body .content { padding-top: 10px; }
+  .main .library-content>:is(.library-heading,.search-builder,.home-view-toolbar) { margin-bottom: 7px; }
+  .main .library-content>.search-builder { min-height: 34px; }
+  .main .library-content .selection-bar { margin-top: 5px; padding-block: 5px; gap: 5px; }
+  .main .library-content .selection-bar>button { padding-block: 5px; }
+  .main .library-browser>.empty { padding: 8px; }
+  .main .library-browser>.empty :is(h3,p) { margin-block: 4px; }
+  .main .library-browser>.empty .empty-icon { display: none; }
+  .main .organization-page { gap: 8px; }
+  .main .collection-media-browser { min-height: 200px; }
+  .main .organization-footer { padding-block: 6px; }
+  .dialog-backdrop .dialog-footer { padding-block: 10px; }
+}

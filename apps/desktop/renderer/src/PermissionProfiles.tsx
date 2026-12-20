@@ -7,7 +7,7 @@ import {useModalEscape} from './useModalEscape';
 import {t} from './i18n';
 import {userErrorMessage} from './user-error';
 
-export const permissionLabels:Record<keyof Capabilities,string>={editMetadata:'编辑显示名称与属性',editTags:'编辑媒体标签',editAlbums:'创建相册与调整成员',deleteMedia:'删除媒体',download:'下载原件',export:'导出原件',copy:'复制与拖出媒体',manageHiddenTags:'管理隐藏标签',manageHiddenMedia:'管理隐藏图库',manageHiddenDirectories:'管理隐藏目录'};
+export const permissionLabels:Record<keyof Capabilities,string>={upload:'手机上传',editMetadata:'编辑显示名称与属性',editTags:'编辑媒体标签',editAlbums:'创建相册与调整成员',deleteMedia:'删除媒体',download:'下载原件',export:'导出原件',copy:'复制与拖出媒体',manageHiddenTags:'管理隐藏标签',manageHiddenMedia:'管理隐藏图库',manageHiddenDirectories:'管理隐藏目录'};
 export const hiddenPermissionKeys=['manageHiddenTags','manageHiddenMedia','manageHiddenDirectories'] as const;
 export function PermissionProfiles({permissions,profileId,disabled,onChoose}:{permissions:Capabilities;profileId?:string|null;disabled:boolean;onChoose:(permissions:Capabilities,id:string|null)=>void}){
  const [profiles,setProfiles]=useState<PermissionProfile[]>([]),[editor,setEditor]=useState<PermissionProfile|'create'|null>(null),[deleting,setDeleting]=useState<PermissionProfile|null>(null),[error,setError]=useState('');

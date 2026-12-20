@@ -1,7 +1,8 @@
+import {videoSdrFilter} from './hdr.js';
 import {createHash,randomUUID} from 'node:crypto';
 import {mkdir,stat,rename,unlink,writeFile} from 'node:fs/promises';
 import path from 'node:path';
-import {rawMedia,type LuminaDatabase} from '@lumina/storage';
+import {rawMedia,updateMetadata,type LuminaDatabase} from '@lumina/storage';
 import {probeVideoMetadata,runFfmpeg} from './thumbnail.js';
 import {registerMediaCache} from './media-cache-cleanup.js';
 import {rememberCache,forgetCache} from './cache-inventory.js';
@@ -10,7 +11,7 @@ type Part={name:string;seconds:number};
 type Checkpoint={duration:number;offset:number;parts:Part[]};
 type Payload={mediaId:string;fingerprint:string;checkpoint:Checkpoint;phase:string};
 type Active={id:string;target:string;session:string;taskId:string;abort:AbortController;work:Promise<{cachePath:string}>;busy:Set<string>};
-const keyFor=(id:string,fingerprint:string)=>createHash('sha256').update(`${id}:${fingerprint}:h264-v1`).digest('hex');
+const keyFor=(id:string,fingerprint:string,hdr=false)=>createHash('sha256').update(`${id}:${fingerprint}:${hdr?'h264-sdr-v2':'h264-v1'}`).digest('hex');
 export function videoCheckpointNames(db:LuminaDatabase){
  const names=new Set<string>();
  for(const row of db.prepare("SELECT t.payload_json AS payload FROM tasks t JOIN media m ON m.id=json_extract(t.payload_json,'$.mediaId') WHERE t.kind='video-preview' AND t.status<>'completed' AND m.fingerprint=json_extract(t.payload_json,'$.fingerprint')").all() as {payload:string}[]){try{for(const part of JSON.parse(row.payload).checkpoint?.parts??[])if(/^playback-[a-f0-9]{64}\.mp4$/u.test(part.name))names.add(part.name);}catch{/* Ignore old records without checkpoints. */}}
@@ -40,7 +41,8 @@ export class CompatibilityVideos{
  private async begin(id:string,root:string,session:string):Promise<{work:Promise<{cachePath:string}>}>{
   if(this.closed||this.stoppedSessions.has(session))throw new Error('视频准备已暂停，重新打开可继续');
   const media=rawMedia(this.db,id);if(!media||media.kind!=='video')throw new Error('视频不可用');
-  const key=keyFor(id,media.fingerprint),target=path.join(root,`playback-${key}.mp4`);
+  if(media.metadata.hdr===undefined){const color=await probeVideoMetadata(this.filePath(id));if(rawMedia(this.db,id)?.fingerprint!==media.fingerprint)throw Error('视频已变化');updateMetadata(this.db,id,color);media.metadata={...media.metadata,...color};}
+  const key=keyFor(id,media.fingerprint,Boolean(media.metadata.hdr)),target=path.join(root,`playback-${key}.mp4`);
   try{const file=await stat(target);if(file.isFile()&&file.size>0&&rawMedia(this.db,id)?.fingerprint===media.fingerprint)return {work:Promise.resolve({cachePath:target})};}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
   const pending=this.active.get(id);
   if(pending){if(pending.target===target&&!pending.abort.signal.aborted){pending.session=session;return {work:pending.work};}this.pause(id);await pending.work.catch(()=>{});return this.begin(id,root,session);}
@@ -67,11 +69,12 @@ export class CompatibilityVideos{
    // A user may have cleared caches while this task was paused.
    const retained:Part[]=[];for(const part of checkpoint.parts){if(!/^playback-[a-f0-9]{64}\.mp4$/u.test(part.name))break;try{if((await stat(path.join(root,part.name))).size<=0)break;retained.push(part);}catch{break;}}
    checkpoint.parts=retained;for(const part of retained)busy.add(part.name);checkpoint.offset=retained.reduce((total,part)=>total+part.seconds,0);save();
+   const colorFilter=videoSdrFilter(rawMedia(this.db,id)?.metadata??{});
    while(checkpoint.offset<checkpoint.duration-.02){
     abort.signal.throwIfAborted();if(!valid())throw new Error('媒体已移除或更新');
-    const seconds=Math.min(10,checkpoint.duration-checkpoint.offset),name=`playback-${createHash('sha256').update(`${keyFor(id,fingerprint)}:part:${checkpoint.parts.length}`).digest('hex')}.mp4`;
+    const seconds=Math.min(10,checkpoint.duration-checkpoint.offset),name=`playback-${createHash('sha256').update(`${keyFor(id,fingerprint,Boolean(rawMedia(this.db,id)?.metadata.hdr))}:part:${checkpoint.parts.length}`).digest('hex')}.mp4`;
     const part=path.join(root,name),temp=`${part}.${randomUUID()}.tmp.mp4`;temporary.add(temp);busy.add(name);payload.phase=`生成兼容视频 · 已保留 ${checkpoint.parts.length} 个片段`;
-    await runFfmpeg(['-y','-hide_banner','-loglevel','error','-threads','2','-ss',String(checkpoint.offset),'-i',this.filePath(id),'-t',String(seconds),'-map','0:v:0','-map','0:a?','-vf',"scale='min(1920,iw)':-2",'-c:v','libx264','-threads','2','-preset','veryfast','-crf','23','-pix_fmt','yuv420p','-c:a','aac','-movflags','+faststart',temp],abort.signal);
+    await runFfmpeg(['-y','-hide_banner','-loglevel','error','-threads','2','-ss',String(checkpoint.offset),'-i',this.filePath(id),'-t',String(seconds),'-map','0:v:0','-map','0:a?','-filter_threads','1','-vf',[colorFilter,"scale='min(1920,iw)':-2"].filter(Boolean).join(','),'-c:v','libx264','-threads','2','-preset','veryfast','-crf','23','-pix_fmt','yuv420p','-c:a','aac','-movflags','+faststart',temp],abort.signal);
     abort.signal.throwIfAborted();if(!valid())throw new Error('媒体已移除或更新');await rename(temp,part);temporary.delete(temp);registerMediaCache(this.db,id,part);await rememberCache(this.db,root,part);checkpoint.parts.push({name,seconds});checkpoint.offset+=seconds;save();
    }
    abort.signal.throwIfAborted();payload.phase='合并已生成片段';save();

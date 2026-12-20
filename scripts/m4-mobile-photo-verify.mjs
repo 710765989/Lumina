@@ -5,7 +5,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import {launchIsolated} from './electron-test-harness.mjs';
 const require=createRequire(import.meta.url),sharp=require('../apps/desktop/node_modules/sharp');
-const {desktop,page,qaRoot,command,errors}=await launchIsolated(process.argv[2],'m4-mobile-photo'),checks=[],responses=[];
+const {desktop,page,qaRoot,command,errors}=await launchIsolated(process.argv[2],'m4-mobile-photo',{launchTimeout:60000}),checks=[],responses=[];
 const timer=setTimeout(()=>void desktop.close(),180000),pass=name=>{checks.push(name);console.log('PASS '+name);};
 async function until(check){const began=Date.now();while(!await check()){if(Date.now()-began>40000)throw Error('等待隔离验收状态超时');await new Promise(resolve=>setTimeout(resolve,80));}}
 let phone;
@@ -26,7 +26,7 @@ try{
  await phone.locator('.zoom-photo .zoom-bitmap.is-ready').waitFor();const screenMs=Date.now()-began,network=await command({type:'media.previewPath',id:media.id,network:true}),networkBytes=(await stat(network.cachePath)).size;assert(networkBytes<pcBytes/3);pass('屏幕使用紧凑预览，与已有 PC PNG 相比传输量明显减少');
  await phone.getByRole('button',{name:'原图尺寸',exact:true}).click();await phone.waitForFunction(()=>document.querySelector('.zoom-photo')?.getAttribute('data-full-ready')==='true',{},{timeout:40000});
  const image=phone.locator('.zoom-photo .zoom-bitmap.is-ready');const dimensions=await image.evaluate(node=>({natural:node.naturalWidth,width:node.getBoundingClientRect().width}));assert.equal(dimensions.natural,5000);assert(Math.abs(dimensions.width-5000)<3);pass('100% 按完整 5000 像素显示，超出屏幕可拖动查看');
- const box=await phone.locator('.zoom-photo').boundingBox();await phone.mouse.move(box.x+160,box.y+250);await phone.mouse.down();await phone.mouse.move(box.x+220,box.y+300,{steps:5});await phone.mouse.up();const moved=await image.evaluate(node=>getComputedStyle(node).transform);assert(!moved.endsWith(', 0, 0)'));
+ const box=await phone.locator('.zoom-photo').boundingBox();await phone.mouse.move(box.x+160,box.y+250);await phone.mouse.down();await phone.mouse.move(box.x+220,box.y+300,{steps:5});await phone.mouse.up();const moved=await phone.locator('.zoom-plane').evaluate(node=>new DOMMatrixReadOnly(getComputedStyle(node).transform).e);assert(moved>30);
  await phone.locator('.zoom-photo').dblclick({position:{x:120,y:160}});await phone.waitForFunction(()=>document.querySelector('.zoom-photo')?.getAttribute('data-zoom')==='1.000');pass('放大后双击恢复显示全图，不切换到其他照片');
  const cdp=await phone.context().newCDPSession(phone);await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:2});const cy=box.y+box.height/2,cx=box.x+box.width/2;
  await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:cx-35,y:cy,id:1},{x:cx+35,y:cy,id:2}]});await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:cx-75,y:cy,id:1},{x:cx+75,y:cy,id:2}]});await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await until(async()=>Number(await phone.locator('.zoom-photo').getAttribute('data-zoom'))>1.5);

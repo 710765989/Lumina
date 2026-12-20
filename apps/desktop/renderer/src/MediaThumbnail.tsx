@@ -8,9 +8,9 @@ import {playAnimationFrames} from './animation-frame-player';
 
 const animationMetadata=animationMetadataQueue(id=>window.lumina.command({type:'media.animation',id}));
 
-type Props = { id: string; kind: string; source?: string; preview?:boolean;previewPath?:string;animated?:boolean;sizeBytes?:number;animationWidth?:number;animationHeight?:number;animationFrames?:number };
+type Props = { hdr?:boolean; id: string; kind: string; source?: string; preview?:boolean;previewPath?:string;animated?:boolean;sizeBytes?:number;animationWidth?:number;animationHeight?:number;animationFrames?:number };
 
-export function MediaThumbnail({ id, kind, source,preview=false,previewPath='',animated=false,sizeBytes=0,animationWidth,animationHeight,animationFrames }: Props) {
+export function MediaThumbnail({ id, kind, hdr=false, source,preview=false,previewPath='',animated=false,sizeBytes=0,animationWidth,animationHeight,animationFrames }: Props) {
   const active=useMediaActivity();
   const [limits,setLimits]=useState(animationPreferences);
   useEffect(()=>subscribeAnimationPreferences(()=>setLimits(animationPreferences())),[]);
@@ -50,8 +50,9 @@ export function MediaThumbnail({ id, kind, source,preview=false,previewPath='',a
   }
 
   const url = replacement ?? source;
-  if (failed || !url) return <div className="thumbnail-fallback"><span>{kind === 'video' ? '▶' : '✦'}</span><ActionButton type="button" className="thumbnail-retry" title={t("重试缩略图")} disabled={retrying} onClick={(event) => { event.stopPropagation(); return retry(true); }} onDoubleClick={(event) => event.stopPropagation()}>{retrying ? t("正在重试…") : failed ? t("缩略图加载失败 · 重试") : t("加载缩略图")}</ActionButton>{kind==='photo'&&active&&<LivePhoto key={id} id={id} stamp={source??''}/>}</div>;
-  return <><img draggable={false} ref={image} src={active?url:undefined} alt="" onError={() => { if(!active)return;setFailed(true); if (!attempted.current) void retry(); }} />{kind==='photo'&&!animated&&active&&<LivePhoto key={id} id={id} stamp={source??''}/>} {kind==='video' && <span className="video-play-badge" aria-label={t("视频")}>▶</span>}{active && animated && animation.visible && (animation.automatic || preview) && (animation.automatic&&!automaticFailed?<AutomaticPhoto key={animationKey} id={id} width={details.width!} height={details.height!} maxBytes={limits.maxBytes===0?0:sizeBytes} onError={failAutomatic}/>:<AnimatedPhoto key={id} id={id}/>)}{active && preview && kind==='video' && <HoverVideo key={id} id={id} path={previewPath}/>}</>;
+  const badge=kind==='photo'&&hdr?<span className="photo-hdr-badge">HDR</span>:null;
+  if (failed || !url) return <>{badge}<div className="thumbnail-fallback"><span>{kind === 'video' ? '▶' : '✦'}</span><ActionButton type="button" className="thumbnail-retry" title={t("重试缩略图")} disabled={retrying} onClick={(event) => { event.stopPropagation(); return retry(true); }} onDoubleClick={(event) => event.stopPropagation()}>{retrying ? t("正在重试…") : failed ? t("缩略图加载失败 · 重试") : t("加载缩略图")}</ActionButton>{kind==='photo'&&active&&<LivePhoto key={id} id={id} stamp={source??''}/>}</div></>;
+  return <>{badge}<img draggable={false} ref={image} src={active?url:undefined} alt="" onError={() => { if(!active)return;setFailed(true); if (!attempted.current) void retry(); }} />{kind==='photo'&&!animated&&active&&<LivePhoto key={id} id={id} stamp={source??''}/>} {kind==='video' && <span className="video-play-badge" aria-label={t("视频")}>▶</span>}{active && animated && animation.visible && (animation.automatic || preview) && (animation.automatic&&!automaticFailed?<AutomaticPhoto key={animationKey} id={id} width={details.width!} height={details.height!} maxBytes={limits.maxBytes===0?0:sizeBytes} onError={failAutomatic}/>:<AnimatedPhoto key={id} id={id}/>)}{active && preview && kind==='video' && <HoverVideo key={id} id={id} path={previewPath}/>}</>;
 }
 
 function AutomaticPhoto({id,width,height,maxBytes,onError}:{id:string;width:number;height:number;maxBytes:number;onError:()=>void}){

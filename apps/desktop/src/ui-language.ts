@@ -16,6 +16,11 @@ export function saveNativeLanguage(language:unknown){
 const texts:Record<string,[string,string]>={
  "导出手机信任证书":["Export phone trust certificate", "スマートフォン用証明書をエクスポート"],
  "取消":["Cancel", "キャンセル"],
+ "正在准备数据库迁移…":["Preparing to move the database…","データベースの移行を準備中…"],
+ "正在复制索引数据库…":["Copying the library database…","データベースをコピー中…"],
+ "正在校验数据库副本…":["Verifying the database copy…","コピーを検証中…"],
+ "迁移后的数据库不可用，请接入原磁盘后重试。":["Reconnect the drive containing the moved database and retry.","移行先のディスクを接続し、再試行してください。"],
+ "数据迁移配置无法读取，请检查用户数据目录。":["Check the user data folder. The database location cannot be read.","移行設定を読み取れません。ユーザーデータのフォルダーを確認してください。"],
  "隐藏到系统托盘后，局域网查看和后台任务继续运行。退出软件会停止局域网服务。本次选择会被记住，可在“常规 → 窗口与后台运行”中修改。":["LAN viewing and background tasks continue in the system tray. Quitting stops the LAN service. Your choice will be saved. Change it under General → Window and background behavior.", "システムトレイに格納するとLAN閲覧とバックグラウンドタスクは継続します。終了するとLANサービスが停止します。選択は保存され、「一般 → ウィンドウとバックグラウンド動作」で変更できます。"],
  "关闭窗口后如何运行？":["What should happen when you close the window?", "ウィンドウを閉じた後の動作を選択してください"],
  "关闭 Lumina":["Close Lumina", "Luminaを閉じる"],

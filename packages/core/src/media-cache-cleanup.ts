@@ -8,7 +8,7 @@ import {removeMediaThumbnails,thumbnailCachePath} from './thumbnail.js';
 type CacheMedia=Pick<MediaRecord,'id'|'fingerprint'>;
 type CleanupRow={key:string;value:string};
 
-function cacheNames(media:CacheMedia){return [false,true].map(full=>`preview-${createHash('sha256').update(`${media.id}:${media.fingerprint}:preview-v1:${full?'full':'screen'}`).digest('hex')}.png`).concat([`preview-${createHash('sha256').update(`${media.id}:${media.fingerprint}:preview-network-v1:screen`).digest('hex')}.webp`]).concat(['h264-v1','hover-v1'].map(version=>`playback-${createHash('sha256').update(`${media.id}:${media.fingerprint}:${version}`).digest('hex')}.mp4`));}
+function cacheNames(media:CacheMedia){return ['',':sdr-v2'].flatMap(suffix=>[false,true].map(full=>`preview-${createHash('sha256').update(`${media.id}:${media.fingerprint}:preview-v1:${full?'full':'screen'}${suffix}`).digest('hex')}.png`).concat([`preview-${createHash('sha256').update(`${media.id}:${media.fingerprint}:preview-network-v1:screen${suffix}`).digest('hex')}.webp`])).concat(['h264-v1','hover-v1','h264-sdr-v2','hover-sdr-v2','browser-mp4-v1'].map(version=>`playback-${createHash('sha256').update(`${media.id}:${media.fingerprint}:${version}`).digest('hex')}.mp4`));}
 function validName(name:string){return /^(?:preview-[a-f0-9]{64}\.(?:png|webp)|playback-[a-f0-9]{64}\.mp4|[\w-]+-[a-f0-9]{16}\.jpg)$/u.test(name);}
 export function registerMediaCache(db:LuminaDatabase,id:string,target:string){
  const name=path.basename(target);if(!validName(name) || !rawMedia(db,id))return;

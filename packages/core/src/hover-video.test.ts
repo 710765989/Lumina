@@ -5,7 +5,7 @@ import os from 'node:os';
 import {randomUUID} from 'node:crypto';
 import {HoverVideoPreviews} from './hover-video.js';
 import {runFfmpeg} from './thumbnail.js';
-vi.mock('./thumbnail.js',()=>({runFfmpeg:vi.fn()}));
+vi.mock('./thumbnail.js',()=>({runFfmpeg:vi.fn(),probeVideoMetadata:vi.fn(async()=>({hdr:false}))}));
 it('cancels an abandoned hover without leaving an incomplete clip or running a second encoder concurrently',async()=>{
   const root=await mkdtemp(path.join(os.tmpdir(),'lumina-hover-test-')),clips=new HoverVideoPreviews();let running=0,max=0;
   vi.mocked(runFfmpeg).mockImplementation(async(args,signal)=>{running++;max=Math.max(max,running);try{await writeFile(args.at(-1)!,'partial');await new Promise<void>((resolve,reject)=>{const timer=setTimeout(resolve,40);signal?.addEventListener('abort',()=>{clearTimeout(timer);reject(new Error('任务已取消'));},{once:true});});return '';}finally{running--;}});

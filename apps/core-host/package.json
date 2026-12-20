@@ -1,6 +1,6 @@
 {
   "name": "@lumina/core-host",
-  "version": "2.0.0",
+  "version": "2.4.28",
   "private": true,
   "type": "module",
   "scripts": {
@@ -12,7 +12,3 @@
     "@lumina/storage": "workspace:*"
   }
 }
-
-
-
-

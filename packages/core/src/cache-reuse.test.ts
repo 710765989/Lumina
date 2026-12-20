@@ -95,3 +95,14 @@ it('backs off failed automatic thumbnails and allows an immediate explicit retry
  await writeFile(source,bytes);await service!.handle({type:'media.thumbnail',id:media.id,retry:true});expect(writes.files).toHaveLength(2);
  await service!.handle({type:'media.thumbnail',id:media.id});expect(writes.files).toHaveLength(2);
 });
+
+it('reads a viewer placeholder from existing cache without creating a thumbnail job on a miss',async()=>{
+ const media=await library();
+ const command={type:'media.thumbnail',id:media.id};
+ expect(await service!.handle({...command,cachedOnly:true})).toBeNull();
+ expect(db!.prepare("SELECT COUNT(*) AS count FROM tasks WHERE kind='thumbnail'").get()).toEqual({count:0});
+ expect(writes.files).toHaveLength(0);
+ const created=await service!.handle(command) as {cachePath:string};
+ expect(await service!.handle({...command,cachedOnly:true})).toMatchObject({cached:true,cachePath:created.cachePath});
+ expect(writes.files).toHaveLength(1);
+});

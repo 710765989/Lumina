@@ -1,15 +1,12 @@
+import {photoPipeline} from './photo-decoder.js';
+import {videoColorInfo,videoSdrFilter} from './hdr.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import {ffmpegBinary} from './ffmpeg-binary.js';
 import { mkdir, stat, readFile, rename, rm,readdir } from 'node:fs/promises';
 import path from 'node:path';
-import ffmpegStatic from 'ffmpeg-static';
 import sharp from 'sharp';
 import type { MediaRecord } from '@lumina/contracts';
-
-// ffmpeg-static exposes a string from its CommonJS runtime, while NodeNext can
-// resolve its declaration as a module namespace. Normalize both forms here.
-const ffmpegPath = (ffmpegStatic as unknown as string | null);
 
 export interface ThumbnailOptions {
   width?: number;
@@ -84,9 +81,9 @@ async function pruneThumbnailVariants(root:string,record:MediaRecord,keep:string
   index.set(record.id,names);
 }
 
-export function thumbnailCachePath(cacheRoot: string, record: Pick<MediaRecord,'id'|'fingerprint'>, options: ThumbnailOptions = {}): string {
+export function thumbnailCachePath(cacheRoot: string, record: Pick<MediaRecord,'id'|'fingerprint'> & {metadata?:{hdr?:boolean;gainMap?:boolean}}, options: ThumbnailOptions = {}): string {
   const size = dimensions(options);
-  const variant = createHash('sha256').update(`${record.id}\0${record.fingerprint}\0${size.width}x${size.height}\0${size.quality}`).digest('hex').slice(0, 16);
+  const variant = createHash('sha256').update(`${record.id}\0${record.fingerprint}\0${size.width}x${size.height}\0${size.quality}${record.metadata?.hdr&&!record.metadata.gainMap?':sdr-v2':''}`).digest('hex').slice(0, 16);
   return path.join(cacheRoot, `${record.id}-${variant}.jpg`);
 }
 
@@ -101,7 +98,7 @@ async function writePhotoThumbnail(
   await mkdir(cacheRoot, { recursive: true });
   const temporaryPath = `${cachePath}.${randomUUID()}.tmp`;
   try {
-    const result = await sharp(record.absolutePath, { failOn: 'error' })
+    const result = await (await photoPipeline(record.absolutePath,{maxSize:640}))
       .rotate()
       .resize({ width: size.width, height: size.height, fit: 'inside', withoutEnlargement: true })
       .jpeg({ quality: size.quality, progressive: true })
@@ -113,13 +110,7 @@ async function writePhotoThumbnail(
 }
 
 export async function runFfmpeg(args: string[],signal?:AbortSignal): Promise<string> {
-  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
-  const candidates: string[] = [];
-  if (process.env.LUMINA_FFMPEG_PATH) candidates.push(process.env.LUMINA_FFMPEG_PATH);
-  if (resourcesPath) candidates.push(path.join(resourcesPath, 'app.asar.unpacked', 'node_modules', 'ffmpeg-static', process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'));
-  if (ffmpegPath) candidates.push(ffmpegPath);
-  const binary = candidates.find((candidate) => existsSync(candidate));
-  if (!binary) throw new Error('ffmpeg binary is unavailable');
+  const binary=ffmpegBinary();
   return new Promise<string>((resolve, reject) => {
     signal?.throwIfAborted();const process = spawn(binary, args, { windowsHide: true });
     const cancel=()=>process.kill();signal?.addEventListener('abort',cancel,{once:true});
@@ -129,13 +120,14 @@ export async function runFfmpeg(args: string[],signal?:AbortSignal): Promise<str
     process.on('close', (code) => {signal?.removeEventListener('abort',cancel);if(signal?.aborted)reject(new Error('任务已取消'));else if(code===0)resolve(stderr);else reject(new Error(stderr.trim() || `ffmpeg exited with code ${code}`));});
   });
 }
-export async function probeVideoMetadata(file:string) {
-  const report=await runFfmpeg(['-hide_banner','-i',file,'-t','0','-map','0:v:0','-an','-sn','-f','null','-']);
+export async function probeVideoMetadata(file:string,signal?:AbortSignal) {
+  const report=await runFfmpeg(['-hide_banner','-i',file,'-t','0','-map','0:v:0','-an','-sn','-f','null','-'],signal);
   const stream=report.split('\n').find((line)=>line.includes('Video:')) ?? '';
   const dimensions=stream.match(/(?:,|\s)(\d{2,6})x(\d{2,6})(?:[,\s])/u);if(!dimensions)throw new Error('无法识别视频画面');
   const duration=report.match(/Duration:\s*(\d+):(\d+):([\d.]+)/u);
   const captured=report.match(/creation_time\s*:\s*(\S+)/u)?.[1];const capturedAtMs=captured?Date.parse(captured):NaN;
-  return {livePhotoIdentifier:report.match(/(?:com\.apple\.quicktime\.content\.identifier|content\.identifier)\s*:\s*([a-f0-9-]{36})/iu)?.[1]?.toLowerCase()??null,width:Number(dimensions[1]),height:Number(dimensions[2]),duration:duration?Number(duration[1])*3600+Number(duration[2])*60+Number(duration[3]):null,videoCodec:stream.match(/Video:\s*([^,\s]+)/u)?.[1] ?? '',format:path.extname(file).slice(1),capturedAtMs:Number.isFinite(capturedAtMs)?capturedAtMs:null};
+  const audioCodec=report.split('\n').find(line=>line.includes('Audio:'))?.match(/Audio:\s*([^,\s]+)/u)?.[1]??'';
+  return {audioCodec,livePhotoIdentifier:report.match(/(?:com\.apple\.quicktime\.content\.identifier|content\.identifier)\s*:\s*([a-f0-9-]{36})/iu)?.[1]?.toLowerCase()??null,width:Number(dimensions[1]),height:Number(dimensions[2]),duration:duration?Number(duration[1])*3600+Number(duration[2])*60+Number(duration[3]):null,videoCodec:stream.match(/Video:\s*([^,\s]+)/u)?.[1] ?? '',format:path.extname(file).slice(1),capturedAtMs:Number.isFinite(capturedAtMs)?capturedAtMs:null,...videoColorInfo(stream)};
 }
 
 async function writeVideoThumbnail(
@@ -149,12 +141,13 @@ async function writeVideoThumbnail(
   await mkdir(cacheRoot, { recursive: true });
   const temporaryPath=`${cachePath}.${randomUUID()}.tmp`;
   try {
+    const saved=(record as any).metadata,meta=saved?.colorTransfer?saved:await probeVideoMetadata(record.absolutePath);const colorFilter=videoSdrFilter(meta);
     // Some DJI MP4s cannot seek to timestamp zero. Decode the first frame
     // sequentially instead; ffmpeg can exit successfully without any output.
     await runFfmpeg([
       '-y','-hide_banner','-loglevel','error','-i',record.absolutePath,
       '-map','0:v:0','-an','-sn','-dn','-frames:v','1',
-      '-vf',`scale=${size.width}:${size.height}:force_original_aspect_ratio=decrease`,
+      '-threads','2','-filter_threads','1','-vf',[colorFilter,`scale=${size.width}:${size.height}:force_original_aspect_ratio=decrease`].filter(Boolean).join(','),
       '-q:v','4','-update','1','-f','image2',temporaryPath,
     ]);
     const file=await stat(temporaryPath).catch(error=>{if(error.code==='ENOENT')throw new Error('视频未能输出可用画面，无法生成缩略图；请检查视频是否完整或可播放');throw error;});

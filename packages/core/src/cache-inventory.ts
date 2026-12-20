@@ -31,6 +31,8 @@ export function saveInventory(db:LuminaDatabase,root:string,entries:Omit<CacheEn
 }
 export function moveInventory(db:LuminaDatabase,id:string,source:string,target:string){
  const ready=inventoryReady(db,source);
+ // A previously used destination may still have inventory for this file.
+ db.prepare("DELETE FROM cache_inventory WHERE root=? AND file_path IN (SELECT j.output FROM job_items j JOIN cache_inventory old ON old.file_path=j.file_path WHERE j.task_id=? AND j.status='completed' AND old.root=?)").run(target,id,source);
  db.prepare("UPDATE cache_inventory SET root=?,file_path=(SELECT output FROM job_items WHERE task_id=? AND file_path=cache_inventory.file_path),stamp=(SELECT json_extract(fingerprint,'$.target') FROM job_items WHERE task_id=? AND file_path=cache_inventory.file_path),revision=? WHERE root=? AND EXISTS(SELECT 1 FROM job_items WHERE task_id=? AND file_path=cache_inventory.file_path AND status='completed')").run(target,id,id,revision(db),source,id);
  if(ready)db.prepare('INSERT OR REPLACE INTO settings(key,value_json) VALUES(?,?)').run(readyKey(target),'true');
 }

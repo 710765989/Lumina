@@ -82,3 +82,51 @@ it('cleans only generated clipboard images on discarded previews or successful i
   await writeFile(generated,png);const next:any=await t.service.handle({type:'imports.preview',sources:[generated]});const job:any=await t.service.handle({type:'imports.start',token:next.token,directory:path.join(t.root,'target'),remember:false});expect((await ended(t.service,job.id)).status).toBe('completed');await expect(stat(generated)).rejects.toThrow();expect(await readFile(user)).toEqual(png);
  }finally{if(previous===undefined)delete process.env.LUMINA_IMPORT_INBOX;else process.env.LUMINA_IMPORT_INBOX=previous;await t.close();}
 });
+
+it('asks before restoring previously removed paths and copies only the new selections',async()=>{
+ const t=await fixture();
+ try{
+  const library=path.join(t.root,'library'),target=path.join(t.root,'target');
+  const original=path.join(library,'original.jpg'),skipped=path.join(library,'skipped.jpg'),fresh=path.join(t.root,'fresh.jpg');
+  await mkdir(library);for(const file of [original,skipped,fresh])await writeFile(file,t.photo);
+  const added:any=await t.service.handle({type:'roots.addAndScan',absolutePath:library});
+  const byPath=new Map<string,string>(added.media.map((item:any)=>[item.absolutePath,item.id]));
+  for(const id of byPath.values())await t.service.handle({type:'media.removeFromIndex',id});
+  await t.service.handle({type:'roots.scan',id:added.root.id});
+  expect(await t.service.handle({type:'media.list'})).toEqual([]);
+  const skipPreview:any=await t.service.handle({type:'imports.preview',sources:[skipped]});
+  const skippedResult=await t.service.handle({type:'imports.resolveRemoved',token:skipPreview.token,restore:false});
+  expect(skippedResult).toEqual({preview:null,restored:0,failed:0});
+  const preview:any=await t.service.handle({type:'imports.preview',sources:[original,fresh]});
+  expect(preview).toMatchObject({total:2,removedCount:1,removedSamples:[{name:'original.jpg',path:original}]});
+  await expect(t.service.handle({type:'imports.start',token:preview.token,directory:target})).rejects.toThrow('请先处理');
+  const result:any=await t.service.handle({type:'imports.resolveRemoved',token:preview.token,restore:true});
+  expect(result).toMatchObject({restored:1,failed:0,preview:{token:preview.token,total:1,removedCount:0}});
+  expect(await t.service.handle({type:'media.list'})).toMatchObject([{absolutePath:original,id:byPath.get(original)}]);
+  expect(await readFile(original)).toEqual(t.photo);
+  expect((t.db.prepare('SELECT absolute_path AS path FROM media_exclusions').all() as any[]).map(row=>row.path)).toEqual([skipped]);
+  const job:any=await t.service.handle({type:'imports.start',token:result.preview.token,directory:target});
+  expect((await ended(t.service,job.id)).status).toBe('completed');
+  expect(await readdir(target)).toEqual(['fresh.jpg']);
+  expect((await t.service.handle({type:'media.list'}) as any[]).map(row=>row.absolutePath).sort()).toEqual([original,path.join(target,'fresh.jpg')].sort());
+ }finally{await t.close();}
+});
+
+it('keeps the exclusion when an original cannot be restored, then restores it on retry from the original path',async()=>{
+ const t=await fixture();
+ try{
+  const library=path.join(t.root,'library'),source=path.join(library,'original.jpg');
+  await mkdir(library);await writeFile(source,t.photo);
+  const added:any=await t.service.handle({type:'roots.addAndScan',absolutePath:library});
+  await t.service.handle({type:'media.removeFromIndex',id:added.media[0].id});
+  const preview:any=await t.service.handle({type:'imports.preview',sources:[source]});
+  await unlink(source);
+  expect(await t.service.handle({type:'imports.resolveRemoved',token:preview.token,restore:true})).toEqual({preview:null,restored:0,failed:1});
+  expect(t.db.prepare('SELECT absolute_path FROM media_exclusions').all()).toEqual([{absolute_path:source}]);
+  await writeFile(source,t.photo);
+  const retry:any=await t.service.handle({type:'imports.preview',sources:[source]});
+  expect(retry.removedCount).toBe(1);
+  expect(await t.service.handle({type:'imports.resolveRemoved',token:retry.token,restore:true})).toEqual({preview:null,restored:1,failed:0});
+  expect((await t.service.handle({type:'media.list'}) as any[]).map(row=>row.absolutePath)).toEqual([source]);
+ }finally{await t.close();}
+});

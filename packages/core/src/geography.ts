@@ -1,3 +1,5 @@
+import {advancedPhoto} from './photo-decoder.js';
+import {gainMapMarker,imageColorInfo} from './hdr.js';
 import {photoLiveIdentifiers} from './live-photo-identifiers.js';
 import exifr from 'exifr';
 import sharp from 'sharp';
@@ -53,14 +55,17 @@ export function scannedGeography(metadata:Record<string,any>,previous:Record<str
   return {...metadata,country:place?.country??null,region:place?.region??null,city:place?.city??null,placeSource:place?.placeSource??null,distanceKm:place?.distanceKm??null};
 }
 export async function extractMetadata(file: string) {
-  const metadata = await sharp(file, { failOn: 'none' }).metadata();
+  let metadata:Awaited<ReturnType<ReturnType<typeof sharp>['metadata']>>;try{metadata=await sharp(file,{failOn:'none'}).metadata();}catch(error){if(!advancedPhoto.test(file))throw error;metadata={format:file.split('.').pop()?.toLowerCase(),width:undefined,height:undefined} as typeof metadata;}
   let exif: Record<string, any> = {};
   try { exif = await exifr.parse(file, { tiff: true, exif: true, gps: true, xmp: true, icc: false, iptc: true }) ?? {}; } catch { /* Valid images without EXIF are common. */ }
   const taken = exif.DateTimeOriginal ?? exif.CreateDate;
+  metadata.width??=Number(exif.ExifImageWidth??exif.ImageWidth??exif.PixelXDimension)||undefined;metadata.height??=Number(exif.ExifImageHeight??exif.ImageHeight??exif.PixelYDimension)||undefined;
+  const color=await imageColorInfo(file);
+  const gainMap=metadata.format==='jpeg'&&gainMapMarker(metadata.xmp); 
   return {
     width: (metadata.orientation ?? 0) >= 5 ? metadata.height : metadata.width,
     height: (metadata.orientation ?? 0) >= 5 ? metadata.width : metadata.height,
-    format: metadata.format, colorSpace: metadata.space, orientation: metadata.orientation,
+    format: metadata.format, colorSpace: metadata.space, orientation: metadata.orientation,...color,gainMap,hdr:color.hdr||gainMap,
     livePhotoIdentifier:[...photoLiveIdentifiers(Buffer.concat([metadata.exif??Buffer.alloc(0),metadata.xmp??Buffer.alloc(0)]))][0]??null,
     motionPhoto:Number(exif.MotionPhoto)>0||Number(exif.MicroVideo)>0||Number(exif.MicroVideoOffset)>0||Number(exif.MotionPhotoOffset)>0,
     animationVersion:1,animated:(metadata.pages??1)>1 && ['gif','webp','png'].includes(metadata.format??''),frames:metadata.pages??1,

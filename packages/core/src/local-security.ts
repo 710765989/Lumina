@@ -8,12 +8,13 @@ type Account={id:string;username:string;display_name:string;role:'admin'|'member
 export type Principal=PublicAccount&{authVersion:number};
 const derive=(password:string,salt:Buffer)=>new Promise<Buffer>((resolve,reject)=>scrypt(password,salt,64,{N:32768,r:8,p:1,maxmem:64*1024*1024},(error,value)=>error?reject(error):resolve(value)));
 export async function passwordHash(password:string){const salt=randomBytes(16);return `scrypt-v1$${salt.toString('hex')}$${(await derive(password,salt)).toString('hex')}`;}
-async function verifyPassword(password:string,encoded:string){const [version,salt,digest]=encoded.split('$');const valid=version==='scrypt-v1'&&/^[a-f0-9]{32}$/u.test(salt??'')&&/^[a-f0-9]{128}$/u.test(digest??'');const computed=await derive(password,Buffer.from(valid?salt!:'0'.repeat(32),'hex'));return valid&&timingSafeEqual(computed,Buffer.from(digest!,'hex'));}
+export async function verifyPassword(password:string,encoded:string){const [version,salt,digest]=encoded.split('$');const valid=version==='scrypt-v1'&&/^[a-f0-9]{32}$/u.test(salt??'')&&/^[a-f0-9]{128}$/u.test(digest??'');const computed=await derive(password,Buffer.from(valid?salt!:'0'.repeat(32),'hex'));return valid&&timingSafeEqual(computed,Buffer.from(digest!,'hex'));}
 const digest=(value:unknown)=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 export const publicAccount=(row:Account):PublicAccount=>({id:row.id,username:row.username,displayName:row.display_name?.trim()||row.username,role:row.role,enabled:Boolean(row.enabled),permissions:row.role==='admin'?{...rolePresets.parent,manageHiddenTags:true,manageHiddenMedia:true,manageHiddenDirectories:true}:capabilitySchema.parse(JSON.parse(row.permissions_json)),version:row.policy_version});
 function redact(value:any):any{if(Array.isArray(value))return value.slice(0,100000).map(redact);if(value&&typeof value==='object')return Object.fromEntries(Object.entries(value).filter(([key])=>!/password|secret|token|preferences|recovery/iu.test(key)).map(([key,val])=>[key,redact(val)]));return typeof value==='string'&&value.length>4096?value.slice(0,4096):value;}
 export class LocalSecurity{
  private session?:{id:string;authVersion:number;expiresAt:number};private authBusy=false;private modeVersion=0;
+ private remoteContext=new AsyncLocalStorage<{id:string;stamp:string}>();
  private context=new AsyncLocalStorage<Principal>();private profiles:PermissionProfiles;
  constructor(private db:LuminaDatabase,private notify:()=>void,private idle:()=>boolean,private onChange:()=>void){this.profiles=new PermissionProfiles(db);if(!this.primaryAdminId()){const row=db.prepare("SELECT a.id FROM accounts a LEFT JOIN security_audit s ON s.actor_id=a.id AND s.action='security.setup' AND s.result='success' WHERE a.role='admin' ORDER BY s.id IS NULL,s.id,a.rowid LIMIT 1").get() as {id:string}|undefined;if(row)this.setPrimaryAdmin(row.id);}db.function('lumina_security_actor',()=>this.context.getStore()?.id==='local'?null:this.context.getStore()?.id??null);}
  configured(){return Boolean(this.db.prepare('SELECT 1 FROM accounts LIMIT 1').get());}
@@ -45,7 +46,9 @@ export class LocalSecurity{
   if(!row||!row.enabled||row.auth_version!==this.session?.authVersion||Date.now()>=this.session.expiresAt){const expired=Boolean(this.session);this.session=undefined;if(expired)this.onChange();return {enabled:true,configured:true,user:null,expiresAt:null};}
   return {enabled:true,configured:true,user:this.present(row),expiresAt:this.session.expiresAt};
  }
- principal():Principal{const status=this.status();if(!status.user)throw new Error('请先登录本地账号');return {...status.user,authVersion:this.session?.authVersion??0};}
+ isLanRequest(){return Boolean(this.remoteContext.getStore());}
+ async withLanAccount<T>(id:string,stamp:string,action:()=>Promise<T>):Promise<T>{return this.remoteContext.run({id,stamp},async()=>{this.principal();return action();});}
+ principal():Principal{const remote=this.remoteContext.getStore();if(remote){if(remote.id==='local'&&!this.enabled()&&remote.stamp==='local')return {...this.status().user!,authVersion:0};const row=this.row(remote.id);if(!this.enabled()||!row?.enabled||`${row.auth_version}:${row.policy_version}`!==remote.stamp)throw new Error('账号或权限已变化，请重新操作');return {...this.present(row),authVersion:row.auth_version};}const status=this.status();if(!status.user)throw new Error('请先登录本地账号');return {...status.user,authVersion:this.session?.authVersion??0};}
  assertCurrent(principal:Principal){const current=this.principal();if(current.id!==principal.id||current.authVersion!==principal.authVersion||current.version!==principal.version)throw new Error('账号或权限已变化，请重新操作');}
  requireAdmin(){const actor=this.principal();if(actor.role!=='admin')throw new Error('此操作仅管理员可用');return actor;}
  requirePermission(key:keyof Capabilities){const actor=this.principal();this.requireCapability(actor,key);return actor;}

@@ -1,3 +1,4 @@
+import {watermarkedPhoto,watermarkedVideo} from './watermark.js';
 import {changeMediaAvailability} from '@lumina/storage';
 import {createTag} from '@lumina/storage';
 import {tagOccurrences} from '@lumina/contracts';
@@ -11,6 +12,7 @@ import sharp from 'sharp';
 import { settings,tagHiddenSql,rootMediaIds,rootContainsMedia,albumMembers, rawMedia, visibleSql, mediaColumns, readMediaRows, updateMetadata, type LuminaDatabase, type OrganizedMedia } from '@lumina/storage';
 import type { OrganizationCommand } from '@lumina/contracts';
 import { copyExclusive, hashFile } from './file-operations.js';
+import {setTimeout as waitForRetry} from 'node:timers/promises';
 import { extractMetadata, nearbyPlace,geographicKey,hasGeographicMetadata,needsGeographicOrganization } from './geography.js';
 import { runFfmpeg } from './thumbnail.js';
 import { imageFeature, similarityAlgorithm } from './similarity.js';
@@ -18,7 +20,7 @@ import { inheritTagAncestors,addTagToMedia,removeTagFromMedia,refreshMediaStats,
 
 type Start = Extract<OrganizationCommand, { type: 'jobs.start' }>;
 type Item = { fingerprint?:string;id: string; status: 'pending' | 'completed' | 'failed'; error?: string; output?: string; ordinal: number };
-export type FileJobContext={windowsTargets?:Record<string,boolean>;keepers?:{keep:OrganizedMedia & {contentHash?:string|null};removeIds:string[]}[]};
+export type FileJobContext={mobileRetry?:number;windowsTargets?:Record<string,boolean>;keepers?:{keep:OrganizedMedia & {contentHash?:string|null};removeIds:string[]}[]};
 type Payload = { options: Start; geoRunId?: string;context?:FileJobContext;info?:{snapshotVersion:number;tagPath?:string;rootPath?:string;scopeCount:number;selectedCount:number;superseded?:boolean} };
 const fileKinds=['delete','restore','purge','visibility'];
 const escapeXml = (value: string) => value.replace(/[<>&"']/g, (character) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' })[character]!);
@@ -174,7 +176,24 @@ export class OrganizationJobs {
     try {
       while (true) {
         const item = this.db.prepare("SELECT media_id AS id,status,error,output,ordinal,fingerprint FROM job_items WHERE task_id=? AND status='pending' ORDER BY ordinal LIMIT 1").get(id) as Item | undefined;
-        if (!item) break;
+        if(!item){
+          // Keep one task and the original file fingerprints. Only the failed
+          // rows enter another pass, even if the phone has gone offline.
+          const context=payload.context,attempt=context?.mobileRetry;
+          if(!context||attempt===undefined||attempt>=3||abort.signal.aborted||
+             payload.options.kind!=='delete'||payload.options.deleteMode!=='software')break;
+          if(!this.db.prepare("SELECT 1 FROM job_items WHERE task_id=? AND status='failed' LIMIT 1").get(id))break;
+          this.phases.set(id,{phase:'正在重试 '+(attempt+1)+' / 3',currentPath:''});
+          this.notify();
+          await waitForRetry(400*2**attempt,undefined,{signal:abort.signal}).catch(()=>{});
+          if(abort.signal.aborted||!this.db.open||!this.db.prepare("SELECT 1 FROM tasks WHERE id=? AND status='running'").get(id))break;
+          context.mobileRetry=attempt+1;
+          this.db.transaction(()=>{
+            this.db.prepare("UPDATE job_items SET status='pending',error=NULL WHERE task_id=? AND status='failed'").run(id);
+            this.db.prepare("UPDATE tasks SET payload_json=?,processed=(SELECT COUNT(*) FROM job_items WHERE task_id=? AND status='completed'),updated_at=CURRENT_TIMESTAMP WHERE id=?").run(JSON.stringify(payload),id,id);
+          })();
+          this.notify();continue;
+        }
         const state = this.db.prepare('SELECT status FROM tasks WHERE id=?').get(id) as { status: string };
         if (state.status !== 'running') break;
         try{this.beforeItem?.(id,item.id);}catch(error){this.db.prepare("UPDATE tasks SET status='paused',error_message=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").run(error instanceof Error?error.message:'任务权限已变化',id);break;}
@@ -215,7 +234,7 @@ export class OrganizationJobs {
             const content=this.db.prepare('SELECT 1 FROM media_details WHERE media_id=? AND hash_fingerprint=? AND content_hash IS NOT NULL').get(media.id,media.fingerprint);
             if(!content){const hash=await hashFile(media.absolutePath,abort.signal);const after=await stat(media.absolutePath);if(before.size!==after.size || before.mtimeMs!==after.mtimeMs || before.ino!==after.ino)throw new Error('文件正在修改，请稍后重试');this.db.prepare('INSERT INTO media_details(media_id,content_hash,hash_fingerprint) VALUES(?,?,?) ON CONFLICT(media_id) DO UPDATE SET content_hash=excluded.content_hash,hash_fingerprint=excluded.hash_fingerprint').run(media.id,hash,media.fingerprint);}
           } else if (payload.options.kind === 'geo') await this.geocode(media);
-          else item.output = await this.export(media, payload.options,item.ordinal);
+          else item.output = await this.export(media, payload.options,item.ordinal,abort.signal);
           item.status = 'completed'; delete item.error;
         } catch (error) { if(this.interruptedSync.has(id))return;if(abort.signal.aborted)break;item.status = 'failed'; item.error = error instanceof Error ? error.message : String(error); }
         this.db.transaction(() => {
@@ -252,7 +271,7 @@ export class OrganizationJobs {
     updateMetadata(this.db,media.id,next);
   }
 
-  private async export(media: OrganizedMedia, options: Start, ordinal: number) {
+  private async export(media: OrganizedMedia, options: Start, ordinal: number,signal?:AbortSignal) {
     const time = new Date(media.capturedAtMs ?? media.modifiedAtMs); const pad=(value:number)=>String(value).padStart(2,'0');
     const date = `${time.getFullYear()}-${pad(time.getMonth()+1)}-${pad(time.getDate())}`;
     let directory = options.folders ? path.join(options.directory!, date) : options.directory!;
@@ -262,10 +281,13 @@ export class OrganizationJobs {
       if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/iu.test(name)) name=`_${name}`;
       directory=path.join(options.directory!,name);
     }
-    const extension = path.extname(media.absolutePath);
-    const name = options.naming === 'date' ? `${date.replaceAll('-','')}_${pad(time.getHours())}${pad(time.getMinutes())}${pad(time.getSeconds())}${extension}` : options.naming === 'custom' ? `${options.prefix}_${String(ordinal).padStart(3,'0')}${extension}` : path.basename(media.absolutePath);
+    const extension = options.watermark?(media.kind==='video'?'.mp4':'.jpg'):path.extname(media.absolutePath);
+    const name = options.naming === 'date' ? `${date.replaceAll('-','')}_${pad(time.getHours())}${pad(time.getMinutes())}${pad(time.getSeconds())}${extension}` : options.naming === 'custom' ? `${options.prefix}_${String(ordinal).padStart(3,'0')}${extension}` : options.watermark?path.basename(media.absolutePath,path.extname(media.absolutePath))+extension:path.basename(media.absolutePath);
     let output: string;
-    if (options.stripGps) {
+    if(options.watermark){
+      await mkdir(directory,{recursive:true});const temp=path.join(directory,`.lumina-export-${randomUUID()}${extension}`);
+      try{if(media.kind==='video')await watermarkedVideo(media.absolutePath,temp,options.watermark,signal);else await watermarkedPhoto(media.absolutePath,temp,options.watermark,undefined,signal);signal?.throwIfAborted();output=await copyExclusive(temp,directory,name);}finally{await unlink(temp).catch(()=>{});}
+    }else if (options.stripGps) {
       if (!['.jpg', '.jpeg', '.png', '.webp', '.tif', '.tiff', '.avif','.mp4','.mov','.m4v','.webm','.mkv','.avi'].includes(extension.toLowerCase())) throw new Error('该格式暂不支持安全移除 GPS，未导出原件；可关闭清除 GPS 后重试');
       await mkdir(directory, { recursive: true });
       const temp = path.join(directory, `.lumina-export-${randomUUID()}${extension}`);
@@ -294,8 +316,8 @@ export class OrganizationJobs {
         const restore: any = {};
         for (const key of Object.keys(change.applied)) if (JSON.stringify(media.metadata[key]) === JSON.stringify(change.applied[key])) restore[key] = change.previous[key] ?? null;
         updateMetadata(this.db, change.id, restore);
-        for (const tagId of change.tagIds) this.db.prepare('DELETE FROM media_tags WHERE media_id=? AND tag_id=? AND EXISTS(SELECT 1 FROM media_tag_origins o WHERE o.media_id=? AND o.tag_id=? AND o.source=?)').run(change.id, tagId,change.id,tagId,id);
-        const removedPaths=this.db.prepare('DELETE FROM media_tag_paths WHERE media_id=? AND source=?').run(change.id,id);if(removedPaths.changes)inheritTagAncestors(this.db,change.id);
+        for (const tagId of change.tagIds) this.db.prepare('DELETE FROM media_tags WHERE media_id=? AND tag_id=? AND EXISTS(SELECT 1 FROM media_tag_origins o WHERE o.media_id=? AND o.tag_id=? AND o.source=?)').run(media.id, tagId,media.id,tagId,id);
+        const removedPaths=this.db.prepare('DELETE FROM media_tag_paths WHERE media_id=? AND source=?').run(media.id,id);if(removedPaths.changes)inheritTagAncestors(this.db,media.id);
         for (const albumId of change.albumIds) this.db.prepare("DELETE FROM albums WHERE id=? AND EXISTS(SELECT 1 FROM smart_albums WHERE album_id=? AND source='geo')").run(albumId, albumId);
       }
       this.db.prepare("DELETE FROM tags WHERE id IN(SELECT tag_id FROM tag_options WHERE source='geo') AND NOT EXISTS(SELECT 1 FROM media_tags WHERE tag_id=tags.id) AND NOT EXISTS(SELECT 1 FROM smart_albums s,json_each(s.rule_json,'$.tags') j WHERE j.value=tags.id)").run();

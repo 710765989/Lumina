@@ -1,7 +1,9 @@
+import {Sidebar,SidebarToggle,useSidebar} from './Sidebar';
 import {nativeTextCopy} from './text-copy';
 import {CollapsibleSetting} from './CollapsibleSetting';
 import {WindowSettings} from './WindowSettings';
 import {useDesktopVisible,desktopVisible} from './window-activity';
+import {PublicAccessSettings} from './PublicAccessSettings';
 import {LanSettings} from './LanSettings';
 import {MediaTagAssignments} from './MediaTagAssignments';
 import {mergeTagSummaries,type TagSummary} from './tag-assignment-summary';
@@ -16,10 +18,11 @@ import {BackupSettings,TaskHistorySettings} from './DataProtectionSettings';
 import {appVersion} from '@lumina/contracts';
 import {useTagSearch} from './localized-search';
 import {t,translateMessage} from './i18n';
+import {applyUiTheme,readUiTheme,type UiTheme} from './theme';
 import {MediaActivity} from './MediaActivity';
 import {LanguageSettings,useLanguage} from './LanguageSettings';
 import {HiddenReasonDialog,type HiddenReason} from './HiddenReasonDialog';
-import {latestRequest,timelinePosition} from './latest-request';
+import {latestRequest,timelinePosition,timelineWindowStart} from './latest-request';
 import {metadataRefresh} from './metadata-refresh';
 import {SearchChip} from './SearchChip';
 import {ActionButton} from './ActionControls';
@@ -53,6 +56,7 @@ import {useDismissableLayer} from './useDismissableLayer';
 import { useModalEscape } from './useModalEscape';
 import type { PlaybackSource } from './usePlayback';
 import { MediaDetailsDialog } from './MediaDetailsDialog';
+import {DataMigration} from './DataMigration';
 import {CacheSettings} from './CacheSettings';
 import {useStartup} from './useStartup';
 import {DirectorySettings} from './DirectorySettings';
@@ -90,6 +94,7 @@ function formatBytes(bytes: number): string {
 }
 
 export function AppM1() {
+  const sidebar=useSidebar();
   const windowVisible=useDesktopVisible();
   const [vaultImportIds,setVaultImportIds]=useState<string[]|null>(null);
   const account=useSecurity();
@@ -148,7 +153,7 @@ export function AppM1() {
   const [visitedPages,setVisitedPages]=useState(new Set(['library']));
   function navigate(page:typeof active){
     if(page==='hidden'&&!allowed('manageHiddenMedia'))return;
-    if(page===active){clearSelection();window.dispatchEvent(new CustomEvent('lumina-page-home',{detail:page}));if(page==='library'){setTimeAnchor(null);setQuery('');setSearchInput('');setSearchChips([]);setSearchModeSelected(false);setSearchMenuOpen(false);setMediaFilter('all');setLiveOnly(false);document.querySelector('.library-content .grouped-media-scroll')?.scrollTo(0,0);}}
+    if(page===active){clearSelection();window.dispatchEvent(new CustomEvent('lumina-page-home',{detail:page}));if(page==='library'){setTimeAnchor(null);setSearchInput('');setSearchChips([]);setSearchModeSelected(false);setSearchMenuOpen(false);setMediaFilter('all');setLiveOnly(false);document.querySelector('.library-content .grouped-media-scroll')?.scrollTo(0,0);}}
     else {setVisitedPages((current)=>new Set([...current,page]));setActive(page);setSearchMenuOpen(false);}
   }
   useAppNavigation(active,page=>{clearSelection();setVisitedPages(current=>new Set([...current,page]));setActive(page);setSearchMenuOpen(false);setContextMenu(null);},()=>refresh({preserveLoaded:true}).then(clearSelection),error=>setMessage(userErrorMessage(error)),{location:preview?{item:preview,slideshow}:null,restore:async(location:{item:Media;slideshow:boolean}|null)=>{if(location)await window.lumina.command({type:'media.filePath',id:location.item.id});setPreview(location?.item??null);setSlideshow(location?.slideshow??false);}});
@@ -181,17 +186,21 @@ export function AppM1() {
   const [m2Album, setM2Album] = useState<Album | null>(null);
   const handleAlbumChange = useCallback((album: Album | null) => { setM2Album(album); setSelectedAlbumId(album?.id ?? null); }, []);
   const [settingsSection, setSettingsSection] = useState<'general' | 'theme' | 'account' | 'about'>('general');
+  const [revealLan,setRevealLan]=useState(false);
+  const [revealCache,setRevealCache]=useState(false),[migrationVault,setMigrationVault]=useState(false);
+  const [uiTheme,setUiTheme]=useState<UiTheme>(readUiTheme);
+  useEffect(()=>{const onTheme=()=>setUiTheme(readUiTheme());window.addEventListener('lumina-theme-changed',onTheme);return()=>window.removeEventListener('lumina-theme-changed',onTheme);},[]);
   usePageLocation('settings',{section:settingsSection},location=>{if(location?.section)setSettingsSection(location.section);},()=>refresh({preserveLoaded:true}));
   const [selectedAlbumId, setSelectedAlbumId] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [editMode,setEditMode]=useState(false);const [rootSwitchBusy,setRootSwitchBusy]=useState(new Set<string>());
   const selectionAnchorRef = useRef<string | null>(null);
   const selectionCursorRef=useRef<string|null>(null);
-  const [query, setQuery] = useState('');
   const [searchInput, setSearchInput] = useState('');
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [searchMode, setSearchMode] = useState<SearchMode>('tag');
   const [searchModeSelected, setSearchModeSelected] = useState(false);
+  const fileQuery=searchModeSelected?'':searchInput.trim();
   const [searchMenuOpen, setSearchMenuOpen] = useState(false);
   const [searchChips, setSearchChips] = useState<SearchChip[]>([]);
   const searchTypes=useSearchTypes(selectSearchMode,tagged=>addSearchChip('无',true,tagged?'excludeTag':'tag'));
@@ -207,10 +216,11 @@ export function AppM1() {
   const mediaWindow=useRef({key:'',start:0,end:0});
   const [timeSeeking,setTimeSeeking]=useState(false),[timeSeekError,setTimeSeekError]=useState('');
   const timeSeekingRef=useRef(false),lastSeek=useRef(0);
+  const timelinePrefetch=useRef<{key:string;start:number}>();
   const timelineWindows=useRef(new Map<string,{records:Media[];start:number;total:number}>());
   const timelineQueue=useRef<ReturnType<typeof latestRequest<{key:string;cacheKey:string;start:number;total:number;request:Record<string,unknown>}>>>();
 
-  useEffect(()=>setTimeAnchor(null),[query,searchChips,mediaFilter,liveOnly,sortBy,sortDirection]);
+  useEffect(()=>setTimeAnchor(null),[fileQuery,searchChips,mediaFilter,liveOnly,sortBy,sortDirection]);
   function jumpMonthReset(){timeSeekingRef.current=true;setTimeSeeking(true);setTimeSeekError('');clearSelection();setTimeAnchor(null);setTimeJump(value=>value+1);document.querySelector('.library-content .grouped-media-scroll')?.scrollTo(0,0);}
   function jumpMonth(month:string){timeSeekingRef.current=true;setTimeSeeking(true);setTimeSeekError('');clearSelection();setTimeAnchor(month);setTimeJump(value=>value+1);document.querySelector('.library-content .grouped-media-scroll')?.scrollTo(0,0);}
 
@@ -267,16 +277,18 @@ export function AppM1() {
   const mediaLoadingRef = useRef(false);
   const refreshingRef = useRef(false);
   const pendingRefreshRef = useRef<{ preserveLoaded?: boolean } | null>(null);
-  const mediaQueryKey = JSON.stringify([language,query, searchChips, mediaFilter,liveOnly, sortBy, sortDirection,timeAnchor,timeJump]);
+  const mediaQueryKey = JSON.stringify([language,fileQuery, searchChips, mediaFilter,liveOnly, sortBy, sortDirection,timeAnchor,timeJump]);
   const mediaQueryRef = useRef(mediaQueryKey); mediaQueryRef.current = mediaQueryKey;
 
   function mediaRequest(offset = 0, limit = 200) {
-    const searching = Boolean(query.trim() || searchChips.length);
-    return { type: searching ? 'media.search' : 'media.list', ...(searching ? { query: searchChips.length ? (searchModeSelected ? '' : searchInput.trim()) : query.trim(), fileNames: searchChips.filter((chip) => chip.type === 'file').map((chip) => chip.value), excludeFileNames: searchChips.filter((chip) => chip.type === 'excludeFile').map((chip) => chip.value), extensions: searchChips.filter((chip) => chip.type === 'extension').map((chip) => chip.value), tagNames: searchChips.filter((chip) => chip.type === 'tag' && !chip.untagged&&!chip.pathIds).map((chip) => chip.value), tagFilters:searchChips.filter(chip=>chip.type==='tag'&&chip.pathIds).map(chip=>({tagId:chip.tagId!,pathIds:chip.pathIds,exact:chip.exact})),excludeTagFilters:searchChips.filter(chip=>chip.type==='excludeTag'&&chip.pathIds).map(chip=>({tagId:chip.tagId!,pathIds:chip.pathIds,exact:chip.exact})),untaggedOnly:searchChips.some((chip)=>chip.type==='tag' && chip.untagged),excludeUntagged:searchChips.some((chip)=>chip.type==='excludeTag' && chip.untagged),excludeTagNames: searchChips.filter((chip) => chip.type === 'excludeTag' && !chip.untagged&&!chip.pathIds).map((chip) => chip.value) } : {}), ...(mediaFilter === 'all' ? {} : { kind: mediaFilter }), liveOnly, sortBy, sort: sortDirection, offset, limit };
+    const searching = Boolean(fileQuery || searchChips.length);
+    const fileNames=searchChips.filter(chip=>chip.type==='file').map(chip=>chip.value);
+    if(fileQuery&&!fileNames.includes(fileQuery))fileNames.push(fileQuery);
+    return { type: searching ? 'media.search' : 'media.list', ...(searching ? { query:'', fileNames, excludeFileNames: searchChips.filter((chip) => chip.type === 'excludeFile').map((chip) => chip.value), extensions: searchChips.filter((chip) => chip.type === 'extension').map((chip) => chip.value), tagNames: searchChips.filter((chip) => chip.type === 'tag' && !chip.untagged&&!chip.pathIds).map((chip) => chip.value), tagFilters:searchChips.filter(chip=>chip.type==='tag'&&chip.pathIds).map(chip=>({tagId:chip.tagId!,pathIds:chip.pathIds,exact:chip.exact})),excludeTagFilters:searchChips.filter(chip=>chip.type==='excludeTag'&&chip.pathIds).map(chip=>({tagId:chip.tagId!,pathIds:chip.pathIds,exact:chip.exact})),untaggedOnly:searchChips.some((chip)=>chip.type==='tag' && chip.untagged),excludeUntagged:searchChips.some((chip)=>chip.type==='excludeTag' && chip.untagged),excludeTagNames: searchChips.filter((chip) => chip.type === 'excludeTag' && !chip.untagged&&!chip.pathIds).map((chip) => chip.value) } : {}), ...(mediaFilter === 'all' ? {} : { kind: mediaFilter }), liveOnly, sortBy, sort: sortDirection, offset, limit };
   }
 
   function seekMonth(){
-    const key=mediaQueryKey,scope=JSON.stringify([language,query,searchChips,mediaFilter,liveOnly,sortBy,sortDirection]),cacheKey=scope+':'+(timeAnchor??'start');
+    const key=mediaQueryKey,scope=JSON.stringify([language,fileQuery,searchChips,mediaFilter,liveOnly,sortBy,sortDirection]),cacheKey=scope+':'+(timeAnchor??'start');
     const {start,total,bounds}=timelinePosition(timelineMonths,timeAnchor,sortDirection),base=mediaRequest(0,60);
     if(!timelineQueue.current)timelineQueue.current=latestRequest(async position=>{
       try{
@@ -287,6 +299,7 @@ export function AppM1() {
         timelineWindows.current.delete(position.cacheKey);timelineWindows.current.set(position.cacheKey,resultWindow);
         while(timelineWindows.current.size>6)timelineWindows.current.delete(timelineWindows.current.keys().next().value!);
         mediaWindow.current={key:position.key,start:resultWindow.start,end:resultWindow.start+records.length};setMediaStart(resultWindow.start);setMedia(records);setCanLoadMore(resultWindow.start+records.length<resultWindow.total);selectionAnchorRef.current=null;
+        timelinePrefetch.current=records.length&&resultWindow.start>0?{key:position.key,start:resultWindow.start}:undefined;
       }catch(error){if(position.key===mediaQueryRef.current){setTimeSeekError(userErrorMessage(error));setMessage(userErrorMessage(error));}}
       finally{if(position.key===mediaQueryRef.current){timeSeekingRef.current=false;setTimeSeeking(false);const pending=pendingRefreshRef.current;pendingRefreshRef.current=null;if(pending)queueMicrotask(()=>void refreshLatest.current(pending).catch(error=>setMessage(userErrorMessage(error))));}}
     });
@@ -294,11 +307,25 @@ export function AppM1() {
     void timelineQueue.current({key,cacheKey,start,total,request:{...base,type:'media.search',query:('query' in base?base.query:'')??'',...bounds}});
   }
 
+  function refreshAlbumCatalog(){
+    if(!albumMetadataRefresh.current)albumMetadataRefresh.current=metadataRefresh<Album[]>(
+      ()=>window.lumina.command({type:'albums.list'}),
+      next=>{setAlbums(current=>JSON.stringify(current)===JSON.stringify(next)?current:next);setAlbumMetadataError('');setAlbumsReady(true);},
+      error=>{const message=userErrorMessage(error);setAlbumMetadataError(message);setMessage(message);});
+    return albumMetadataRefresh.current();
+  }
+
+  function applyAlbumDeletion(ids:string[]){
+    const removed=new Set(ids);
+    setAlbums(current=>current.filter(album=>!removed.has(album.id)));
+    // Invalidate any in-flight catalog snapshot before it can restore those cards.
+    void refreshAlbumCatalog();
+  }
+
   function refreshMetadata(){
     if(!auxiliaryReady.current)return;
-    if(!albumMetadataRefresh.current)albumMetadataRefresh.current=metadataRefresh(()=>window.lumina.command({type:'albums.list'}),value=>{setAlbums(current=>JSON.stringify(current)===JSON.stringify(value)?current:value as Album[]);setAlbumsReady(true);},error=>{setAlbumMetadataError(userErrorMessage(error));setMessage(userErrorMessage(error));});
     if(!tagMetadataRefresh.current)tagMetadataRefresh.current=metadataRefresh(()=>window.lumina.command({type:'tags.list'}),value=>{setTags(current=>JSON.stringify(current)===JSON.stringify(value)?current:value as Tag[]);setTagsReady(true);},error=>{setTagMetadataError(userErrorMessage(error));setMessage(userErrorMessage(error));});
-    setAlbumMetadataError('');setTagMetadataError('');void albumMetadataRefresh.current();void tagMetadataRefresh.current();
+    setAlbumMetadataError('');setTagMetadataError('');void refreshAlbumCatalog();void tagMetadataRefresh.current();
   }
 
   async function refresh(options: { preserveLoaded?: boolean } = {}) {
@@ -333,11 +360,11 @@ export function AppM1() {
       fetchMedia(),
       window.lumina.command({ type: 'tasks.list', limit: 50 }),
       statsPromise,
-      !query.trim()&&!searchChips.length&&mediaFilter==='all'&&!liveOnly?statsPromise:window.lumina.command({...mediaRequest(),type:'media.filteredStats',timeBeforeMs:undefined,timeFromMs:undefined,query:mediaRequest().query??''}),
+      !fileQuery&&!searchChips.length&&mediaFilter==='all'&&!liveOnly?statsPromise:window.lumina.command({...mediaRequest(),type:'media.filteredStats',timeBeforeMs:undefined,timeFromMs:undefined,query:mediaRequest().query??''}),
       window.lumina.command({type:'tags.searchPreferences'}),
     ]);
     const nextMediaRecords = nextMedia.records;
-    void monthsPromise.then(months=>{if(key===mediaQueryRef.current)timelineWindows.current.set(JSON.stringify([query,searchChips,mediaFilter,sortBy,sortDirection])+':'+(timeAnchor??'start'),{records:nextMediaRecords,start:nextMedia.start,total:months.reduce((sum,month)=>sum+month.count,0)});}).catch(()=>{});
+    void monthsPromise.then(months=>{if(key===mediaQueryRef.current)timelineWindows.current.set(JSON.stringify([fileQuery,searchChips,mediaFilter,sortBy,sortDirection])+':'+(timeAnchor??'start'),{records:nextMediaRecords,start:nextMedia.start,total:months.reduce((sum,month)=>sum+month.count,0)});}).catch(()=>{});
     if (key !== mediaQueryRef.current) return;
     mediaWindow.current={key,start:nextMedia.start,end:nextMedia.start+nextMedia.records.length};setMediaStart(nextMedia.start);
 
@@ -360,9 +387,9 @@ export function AppM1() {
   // Tag edits do not change unfiltered media order or loaded page boundaries.
   async function refreshTagChanges() {
     setTags(await window.lumina.command({ type: 'tags.list' }) as Tag[]);setTagPreferences(await window.lumina.command({type:'tags.searchPreferences'}));
-    const nextAlbums=await window.lumina.command({type:'albums.list'});setAlbums((current)=>JSON.stringify(current)===JSON.stringify(nextAlbums)?current:nextAlbums as Album[]);
+    await refreshAlbumCatalog();
     setOrganizationRevision((value) => value + 1);
-    if (query.trim() || searchChips.some((chip) => chip.type !== 'file')) await refresh({ preserveLoaded: true });
+    if (fileQuery || searchChips.some(chip=>chip.type!=='file')) await refresh({ preserveLoaded: true });
   }
 
   async function refreshTasks() {
@@ -422,13 +449,16 @@ export function AppM1() {
     }
   }
 
-  async function loadPreviousMedia() {
+  async function loadPreviousMedia(pageSize=200) {
     if(timeSeekingRef.current || mediaLoadingRef.current || refreshingRef.current || mediaWindow.current.key!==mediaQueryKey || mediaWindow.current.start<=0)return;
-    const key=mediaQueryKey,previousStart=mediaWindow.current.start,start=Math.max(0,previousStart-200);
+    const key=mediaQueryKey,previousStart=mediaWindow.current.start,start=Math.max(0,previousStart-pageSize);
     mediaLoadingRef.current=true;
     try{
-      const next=await window.lumina.command(mediaRequest(start,previousStart-start)) as Media[];
-      if(key!==mediaQueryRef.current)return;
+      const position=timelineWindowStart(timelineMonths,start,sortDirection);
+      const base=mediaRequest(position.offset,previousStart-start);
+      const next=await window.lumina.command(position.bounds.timeFromMs!==undefined||position.bounds.timeBeforeMs!==undefined
+        ?{...base,type:'media.search',query:base.query??'',...position.bounds}:base) as Media[];
+      if(key!==mediaQueryRef.current||mediaWindow.current.key!==key||mediaWindow.current.start!==previousStart)return;
       mediaWindow.current={...mediaWindow.current,key,start};setMediaStart(start);
       setMedia(current=>{const existing=new Set(current.map(item=>item.id));return [...next.filter(item=>!existing.has(item.id)),...current];});
     }catch(error){setMessage(userErrorMessage(error));}finally{
@@ -449,8 +479,27 @@ export function AppM1() {
   }
 
   const refreshEffectKey=useRef<string|null>(null);
-  useEffect(() => {if(refreshEffectKey.current===mediaQueryKey)return;refreshEffectKey.current=mediaQueryKey;if(lastSeek.current!==timeJump&&startupDataReady.current){lastSeek.current=timeJump;seekMonth();return;}lastSeek.current=timeJump;timeSeekingRef.current=false;setTimeSeeking(false);setTimeSeekError('');void refresh().catch((error) => {setMessage(userErrorMessage(error));if(!startupLoaded)setStartupError(userErrorMessage(error));}); }, [language,query, searchChips, mediaFilter,liveOnly, sortBy, sortDirection,timeAnchor,timeJump]);
-  useEffect(() => { setSelected(new Set()); selectionAnchorRef.current = null;selectionCursorRef.current=null; }, [query, searchChips, mediaFilter,liveOnly, sortBy, sortDirection,timeAnchor,timeJump]);
+  useEffect(()=>{
+    const scheduled=timelinePrefetch.current;
+    if(active!=='library'||!windowVisible||timeSeeking||timeSeekError||!scheduled||scheduled.key!==mediaQueryKey)return;
+    let timer:number|undefined;
+    const frame=requestAnimationFrame(()=>{
+      const prefetch=()=>{
+        if(timelinePrefetch.current!==scheduled||mediaQueryRef.current!==scheduled.key)return;
+        if(mediaWindow.current.start!==scheduled.start){timelinePrefetch.current=undefined;return;}
+        if(mediaLoadingRef.current||refreshingRef.current){
+          timer=window.setTimeout(prefetch,65);
+          return;
+        }
+        timelinePrefetch.current=undefined;
+        void loadPreviousMedia(60);
+      };
+      timer=window.setTimeout(prefetch,0);
+    });
+    return()=>{cancelAnimationFrame(frame);window.clearTimeout(timer);};
+  },[active,windowVisible,timeSeeking,timeSeekError,mediaQueryKey,mediaStart]);
+  useEffect(() => {if(refreshEffectKey.current===mediaQueryKey)return;refreshEffectKey.current=mediaQueryKey;if(lastSeek.current!==timeJump&&startupDataReady.current){lastSeek.current=timeJump;seekMonth();return;}lastSeek.current=timeJump;timeSeekingRef.current=false;setTimeSeeking(false);setTimeSeekError('');void refresh().catch((error) => {setMessage(userErrorMessage(error));if(!startupLoaded)setStartupError(userErrorMessage(error));}); }, [language,fileQuery, searchChips, mediaFilter,liveOnly, sortBy, sortDirection,timeAnchor,timeJump]);
+  useEffect(() => { setSelected(new Set()); selectionAnchorRef.current = null;selectionCursorRef.current=null; }, [fileQuery, searchChips, mediaFilter,liveOnly, sortBy, sortDirection,timeAnchor,timeJump]);
   useEffect(() => { setSelected(new Set()); selectionAnchorRef.current = null;selectionCursorRef.current=null; }, [selectedAlbumId]);
   useEffect(() => { setSelected(new Set()); selectionAnchorRef.current = null;selectionCursorRef.current=null; }, [active]);
   const refreshLatest = useRef(refresh); refreshLatest.current = refresh;
@@ -543,20 +592,19 @@ export function AppM1() {
 
   function addSearchChip(valueOverride?: string,untagged=false,modeOverride?:SearchMode,pathIds?:string[]) {
     let value = (valueOverride ?? searchInput).trim(); if (!value) return;if((modeOverride??searchMode)==='extension'){const ext=normalizeExtension(value);if(!/^[a-z0-9]{1,20}$/u.test(ext))return;value=`.${ext}`;}
-    if (!searchModeSelected && !modeOverride) { setQuery(value); return; }
+    if (!searchModeSelected && !modeOverride) return;
     const next = [...searchChips, { id: crypto.randomUUID(), type: modeOverride??searchMode, value,untagged,pathIds,tagId:pathIds?.at(-1) }];
-    setSearchChips(next); setQuery(next.map((chip) => chip.value).join(' ')); setSearchInput(''); setSearchModeSelected(false); setSearchMenuOpen(true); searchTypes.reset(); setTagSuggestionIndex(0);
+    setSearchChips(next); setSearchInput(''); setSearchModeSelected(false); setSearchMenuOpen(true); searchTypes.reset(); setTagSuggestionIndex(0);
     window.requestAnimationFrame(() => searchInputRef.current?.focus());
   }
 
   function removeSearchChip(id: string) {
     const next = searchChips.filter((chip) => chip.id !== id);
-    setSearchChips(next); setQuery(next.map((chip) => chip.value).join(' '));
-    if (next.length === 0) { setSearchModeSelected(false); setSearchInput(''); }
+    setSearchChips(next);
   }
 
   function selectSearchMode(mode: SearchMode) {
-    searchTypes.reset();setSearchMode(mode); setSearchModeSelected(true); setSearchInput(''); setQuery(''); setSearchMenuOpen(true); setTagSuggestionIndex(0);
+    searchTypes.reset();setSearchMode(mode); setSearchModeSelected(true); setSearchInput(''); setSearchMenuOpen(true); setTagSuggestionIndex(0);
     window.requestAnimationFrame(() => searchInputRef.current?.focus());
   }
 
@@ -565,13 +613,22 @@ export function AppM1() {
   }
 
   function handleSearchFocus() {
-    setSearchMenuOpen(true);
-    if (!searchModeSelected) { setSearchMode('tag'); searchTypes.reset(); }
+    setSearchMenuOpen(!fileQuery);
+    if (!searchModeSelected) searchTypes.reset();
+  }
+
+  function handleSearchInput(value:string){
+    setSearchInput(value);
+    setSearchMenuOpen(searchModeSelected||!value.trim());
+    setTagSuggestionIndex(0);
+    if(!searchModeSelected&&searchMenuOpen&&value.trim())searchTypes.reset();
   }
 
   function handleSearchKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+    if(event.nativeEvent.isComposing||event.keyCode===229)return;
+    if(fileQuery&&event.key==='Enter'){event.preventDefault();setSearchMenuOpen(false);return;}
     if(searchModeSelected&&searchMenuOpen&&['tag','excludeTag'].includes(searchMode)&&tagSearchMenu.current?.key(event))return;
-    if(!searchModeSelected && searchMenuOpen && searchTypes.key(event.key)){event.preventDefault();return;}
+    if(!searchModeSelected && !fileQuery && searchMenuOpen && searchTypes.key(event.key)){event.preventDefault();return;}
     if(event.key==='Escape'){event.preventDefault();setSearchMenuOpen(false);return;}
     if (searchMenuOpen && searchModeSelected && searchOptions().length > 0 && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
       event.preventDefault();
@@ -745,7 +802,7 @@ export function AppM1() {
   async function setCover(mediaId: string | null) {
     if (!m2Album || active!=='albums') return;
     try{await window.lumina.command({ type: 'albums.setCover', id: m2Album.id, mediaId });
-      setContextMenu(null);const next=await window.lumina.command({type:'albums.list'});setAlbums(next as Album[]);
+      setContextMenu(null);await refreshAlbumCatalog();
       setMessage(mediaId ? t("封面已设置") : t("已恢复默认封面"));
     }catch(error){setMessage(userErrorMessage(error));}
   }
@@ -941,50 +998,43 @@ export function AppM1() {
   return <div className={expiryRunning ? 'shell expiry-running' : 'shell'}>
     {expiryRunning && <div className="expiry-status" role="status">{t("正在按入站策略处理到期项目…")}</div>}
     {taskDrawerOpen&&<TaskDrawer tasks={tasks} onRefresh={refreshTasks} onRetryThumbnail={retryTask} onClose={()=>setTaskDrawerOpen(false)}/>}
-    {vaultImportIds&&<VaultDialog importIds={vaultImportIds} onClose={()=>setVaultImportIds(null)}/>}<header className="app-header"><div className="app-brand"><img className="brand-mark" src="./lumina-album-icon-256.png" alt=""/><strong>{t("光匣")}</strong>{language==='zh-CN'&&<small>Lumina</small>}</div><div className="header-tools"><ActionButton permission="admin" title={t("局域网状态")} onClick={()=>{setActive('settings');setSettingsSection('general');requestAnimationFrame(()=>{const section=document.querySelector<HTMLDetailsElement>('details[data-setting="lan"]');if(section)section.open=true;document.getElementById('lan-settings')?.scrollIntoView({block:'start',behavior:'smooth'});});}}>◎</ActionButton><ActionButton title={t("主题")}>◐</ActionButton><ActionButton className="task-entry" title={t("任务状态")} aria-label={t("任务状态{0}", [activeTaskCount?t(" · {0} 项进行中", [activeTaskCount]):''])} onClick={()=>setTaskDrawerOpen(true)}>◷{activeTaskCount>0 && <span>{activeTaskCount}</span>}</ActionButton><ActionButton className="account-tool" title={account.user?`${account.user.displayName} (${account.user.username})`:t("账号管理")} aria-label={t("账号管理")} onClick={()=>{setActive('settings');setSettingsSection('account');}}>{account.user?.displayName.slice(0,1)??t("管")}</ActionButton></div></header>
-    <div className="app-body"><aside className="sidebar"><nav>
-      <ActionButton className={active === 'library' ? 'nav-item active' : 'nav-item'} onClick={() => navigate('library')}><span className="nav-gallery-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" focusable="false"><path d="M16 3H5a2 2 0 0 0-2 2v11"/><rect x="6" y="6" width="15" height="15" rx="2"/><circle cx="16.5" cy="10.5" r="1.5"/><path d="m6 17 5-5 4 4 2-2 4 4"/></svg></span>{t("图库")}</ActionButton>
-      <ActionButton className={active === 'albums' ? 'nav-item active' : 'nav-item'} onClick={() => navigate('albums')}><span>▦</span>{t("相册")}</ActionButton>
-      <ActionButton className={active === 'tags' ? 'nav-item active' : 'nav-item'} onClick={() => navigate('tags')}><span>◇</span>{t("标签")}</ActionButton>
-      <ActionButton className={active === 'geo' ? 'nav-item active' : 'nav-item'} onClick={() => navigate('geo')}><span>⌖</span>{t("足迹")}</ActionButton>
-      <ActionButton className={active === 'trash' ? 'nav-item active' : 'nav-item'} onClick={() => navigate('trash')}><span>↶</span>{t("回收站")}</ActionButton>
-      <ActionButton className={active === 'duplicates' ? 'nav-item active' : 'nav-item'} onClick={() => navigate('duplicates')}><span>▧</span>{t("重复检测")}</ActionButton>
-      <span className="nav-group-label settings-label">{t("设置")}</span>
-      <ActionButton className={active === 'settings' && settingsSection === 'general' ? 'nav-item active' : 'nav-item'} onClick={() => { setActive('settings'); setSettingsSection('general'); }}><span>◐</span>{t("常规")}</ActionButton>
-      <ActionButton className={active === 'settings' && settingsSection === 'theme' ? 'nav-item active' : 'nav-item'} onClick={() => { setActive('settings'); setSettingsSection('theme'); }}><span>◉</span>{t("主题")}</ActionButton>
-      <ActionButton className={active === 'settings' && settingsSection === 'account' ? 'nav-item active' : 'nav-item'} onClick={() => { setActive('settings'); setSettingsSection('account'); }}><span>◎</span>{t("账号管理")}</ActionButton>
-      <ActionButton className={active === 'settings' && settingsSection === 'about' ? 'nav-item active' : 'nav-item'} onClick={() => { setActive('settings'); setSettingsSection('about'); }}><span>i</span>{t("关于")}</ActionButton>
-    </nav><div className="sidebar-bottom"><div className="storage-card"><strong>{t("图库存储")}</strong><span>{formatBytes(mediaStats.totalSizeBytes)} · {mediaStats.total}{t("项")}</span><span>{t("照片")}{formatBytes(mediaStats.photoSizeBytes ?? 0)}{t("· 视频")}{formatBytes(mediaStats.videoSizeBytes ?? 0)}</span></div></div></aside>
+    {migrationVault&&<VaultDialog storageOnly onClose={()=>setMigrationVault(false)}/>}{vaultImportIds&&<VaultDialog importIds={vaultImportIds} onClose={()=>setVaultImportIds(null)}/>}<header className="app-header"><SidebarToggle {...sidebar}/><div className="app-brand"><img className="brand-mark" src="./lumina-album-icon-256.png" alt=""/><strong>{t("光匣")}</strong>{language==='zh-CN'&&<small>Lumina</small>}</div><div className="header-tools"><ActionButton permission="admin" title={t("局域网状态")} onClick={()=>{setTaskDrawerOpen(false);setRevealLan(true);setActive('settings');setSettingsSection('general');}}>◎</ActionButton><ActionButton title={t(uiTheme==='dark'?"切换浅色主题":"切换黑色主题")} aria-pressed={uiTheme==='dark'} onClick={()=>{const next=uiTheme==='dark'?'light':'dark';applyUiTheme(next);setUiTheme(next);}}>◐</ActionButton><ActionButton className="task-entry" title={t("任务状态")} aria-label={t("任务状态{0}", [activeTaskCount?t(" · {0} 项进行中", [activeTaskCount]):''])} onClick={()=>setTaskDrawerOpen(open=>!open)}>◷{activeTaskCount>0 && <span>{activeTaskCount}</span>}</ActionButton><ActionButton className="account-tool" title={account.user?`${account.user.displayName} (${account.user.username})`:t("账号管理")} aria-label={t("账号管理")} onClick={()=>{setTaskDrawerOpen(false);setActive('settings');setSettingsSection('account');}}>{account.user?.displayName.slice(0,1)??t("管")}</ActionButton></div></header>
+    <div className="app-body">{sidebar.drawer&&<button className="sidebar-veil" aria-label={t('收起侧边栏')} tabIndex={-1} onClick={sidebar.close}/>}
+    <Sidebar collapsed={sidebar.collapsed} active={active} section={settingsSection} navigate={page=>{sidebar.close();navigate(page);}}
+      settings={section=>{sidebar.close();setActive('settings');setSettingsSection(section);}}
+      summary={formatBytes(mediaStats.totalSizeBytes)+' · '+mediaStats.total+t('项')}
+      detail={t('照片')+formatBytes(mediaStats.photoSizeBytes??0)+t('· 视频')+formatBytes(mediaStats.videoSizeBytes??0)}/>
     <main className={active==='library'?'main main-library':'main'}>{visitedPages.has('library') && <MediaActivity.Provider value={windowVisible&&active==='library'}><section ref={homeWheel} hidden={active!=='library'} className="content library-content" onClick={handleLibraryBlankClick}>
       <div className="section-head library-heading"><div><h2>{t("图库")}</h2><p className="page-summary">{viewStats.total}{t("项 · 照片")}{viewStats.photo}{t("· 视频")}{viewStats.video}</p></div><div className="section-actions"><ActionButton className="ghost import-entry" title={t("选择文件导入，也可Ctrl+V粘贴或拖入文件夹")} onClick={()=>requestImport('files')}>{t("＋ 导入")}</ActionButton><div className="filter-group"><ActionButton className={mediaFilter === 'all'&&!liveOnly ? 'active' : ''} onClick={() => {setLiveOnly(false);setMediaFilter('all')}}>{t("全部")}</ActionButton><ActionButton className={mediaFilter === 'photo'&&!liveOnly ? 'active' : ''} onClick={() => {setLiveOnly(false);setMediaFilter('photo')}}>{t("照片")}</ActionButton><ActionButton className={mediaFilter === 'video' ? 'active' : ''} onClick={() => {setLiveOnly(false);setMediaFilter('video')}}>{t("视频")}</ActionButton><ActionButton className={liveOnly ? 'active' : ''} onClick={() => {setLiveOnly(true);setMediaFilter('all')}}>{t("实况")}</ActionButton></div></div></div>
-       <div ref={searchBuilderRef} className="search-builder" onClick={() => setSearchMenuOpen(true)}><span className="search-icon">⌕</span>{searchChips.map((chip) => <SearchChip key={chip.id} label={chip.untagged?t("标签：{0}", [chip.type==='tag'?t("无"):t("有")]):`${chip.type === 'file' ? t("文件名包含") : chip.type === 'excludeFile' ? t("文件名不包含") : chip.type === 'extension' ? t("文件格式") : chip.type === 'tag' ? t("标签包含") : t("标签排除")}：${chip.pathIds?chip.pathIds.map(id=>tags.find(tag=>tag.id===id)?.name??'').join(' > '):chip.value}${chip.exact&&parentTags.has(chip.pathIds?.at(-1)??'')?t('（仅当前标签）'):''}`} value={chip.value} onToggleScope={chip.pathIds&&parentTags.has(chip.pathIds.at(-1)!)?()=>setSearchChips(rows=>rows.map(row=>row.id===chip.id?{...row,exact:!row.exact}:row)):undefined} exact={chip.exact} onRemove={()=>removeSearchChip(chip.id)}/>)}<span className="search-input-wrap">{searchModeSelected && <span className="search-prefix">{searchMode === 'file' ? t("文件名包含") : searchMode === 'excludeFile' ? t("文件名不包含") : searchMode === 'extension' ? t("文件格式") : searchMode === 'tag' ? t("标签包含") : t("标签排除")}：</span>}<input ref={searchInputRef} value={searchInput} title={searchInput||undefined} onFocus={handleSearchFocus} onChange={(event) => { const value = event.target.value; setSearchInput(value); setSearchMenuOpen(true); setTagSuggestionIndex(0); if (!searchModeSelected) setQuery(value); }} onKeyDown={handleSearchKeyDown} placeholder={searchModeSelected ? t("输入后按回车") : t("搜索照片、视频或标签…")} />{!searchModeSelected && searchMenuOpen && <SearchTypeMenu state={searchTypes}/>}{searchMenuOpen && searchModeSelected && searchOptions().length > 0 && (['tag','excludeTag'].includes(searchMode)?<TagSearchSuggestions ref={tagSearchMenu} onDismiss={()=>setSearchMenuOpen(false)} submenuRef={tagSearchSubmenu} tags={tags} query={searchInput} options={searchOptions()} active={tagSuggestionIndex} onActive={setTagSuggestionIndex} onCommit={selectSearchSuggestion}/>:<div className="search-tag-suggestions" role="listbox" aria-label={searchMode==='file'||searchMode==='excludeFile'?t("文件名建议"):searchMode==='extension'?t("文件格式建议"):t("标签建议")} onClick={(event) => event.stopPropagation()}>{searchOptions().map((option,index)=><ActionButton className={index===tagSuggestionIndex?'active':''} role="option" aria-selected={index===tagSuggestionIndex} key={option.untagged?'__untagged__':option.key??option.name} title={option.untagged?t("没有任何标签的媒体"):option.label} onClick={()=>selectSearchSuggestion(option.name,option.untagged,option.pathIds)}>{option.label}</ActionButton>)}</div>)}</span></div>
+       <div ref={searchBuilderRef} className="search-builder" onClick={() => setSearchMenuOpen(!fileQuery)}><span className="search-icon">⌕</span>{searchChips.map((chip) => <SearchChip key={chip.id} label={chip.untagged?t("标签：{0}", [chip.type==='tag'?t("无"):t("有")]):`${chip.type === 'file' ? t("文件名包含") : chip.type === 'excludeFile' ? t("文件名不包含") : chip.type === 'extension' ? t("文件格式") : chip.type === 'tag' ? t("标签包含") : t("标签排除")}：${chip.pathIds?chip.pathIds.map(id=>tags.find(tag=>tag.id===id)?.name??'').join(' > '):chip.value}${chip.exact&&parentTags.has(chip.pathIds?.at(-1)??'')?t('（仅当前标签）'):''}`} value={chip.value} onToggleScope={chip.pathIds&&parentTags.has(chip.pathIds.at(-1)!)?()=>setSearchChips(rows=>rows.map(row=>row.id===chip.id?{...row,exact:!row.exact}:row)):undefined} exact={chip.exact} onRemove={()=>removeSearchChip(chip.id)}/>)}<span className="search-input-wrap">{searchModeSelected && <span className="search-prefix">{searchMode === 'file' ? t("文件名包含") : searchMode === 'excludeFile' ? t("文件名不包含") : searchMode === 'extension' ? t("文件格式") : searchMode === 'tag' ? t("标签包含") : t("标签排除")}：</span>}<input ref={searchInputRef} value={searchInput} title={searchInput||undefined} onFocus={handleSearchFocus} onChange={event=>handleSearchInput(event.target.value)} onKeyDown={handleSearchKeyDown} maxLength={searchModeSelected?undefined:200} aria-label={t('搜索当前媒体')} placeholder={searchModeSelected ? t("输入后按回车") : t("搜索文件名…")} />{!searchModeSelected && !fileQuery && searchMenuOpen && <SearchTypeMenu state={searchTypes}/>}{searchMenuOpen && searchModeSelected && searchOptions().length > 0 && (['tag','excludeTag'].includes(searchMode)?<TagSearchSuggestions ref={tagSearchMenu} onDismiss={()=>setSearchMenuOpen(false)} submenuRef={tagSearchSubmenu} tags={tags} query={searchInput} options={searchOptions()} active={tagSuggestionIndex} onActive={setTagSuggestionIndex} onCommit={selectSearchSuggestion}/>:<div className="search-tag-suggestions" role="listbox" aria-label={searchMode==='file'||searchMode==='excludeFile'?t("文件名建议"):searchMode==='extension'?t("文件格式建议"):t("标签建议")} onClick={(event) => event.stopPropagation()}>{searchOptions().map((option,index)=><ActionButton className={index===tagSuggestionIndex?'active':''} role="option" aria-selected={index===tagSuggestionIndex} key={option.untagged?'__untagged__':option.key??option.name} title={option.untagged?t("没有任何标签的媒体"):option.label} onClick={()=>selectSearchSuggestion(option.name,option.untagged,option.pathIds)}>{option.label}</ActionButton>)}</div>)}</span></div>
        <div className="home-view-toolbar"><label className="thumbnail-size">{t("缩略图")}<input aria-label={t("缩略图大小")} type="range" min="105" max="320" step="1" value={homeView==='list'?105:thumbnailSize} onChange={(event)=>{const value=Number(event.target.value);if(value<110)setHomeView('list');else{if(homeView==='list')setHomeView(homeGridView);setThumbnailSize(Math.max(110,value));}}}/></label><div className="page-actions"><select className="view-select" aria-label={t("视图切换")} value={homeView} onChange={(event)=>chooseHomeView(event.target.value as typeof homeView)}><option value="immersive">{t("默认视图")}</option><option value="time">{t("时间视图")}</option><option value="masonry">{t("瀑布视图")}</option><option value="list">{t("列表")}</option></select><div ref={sortControlRef} className="sort-control"><ActionButton className="ghost sort-label" onClick={() => setSortMenuOpen((open) => !open)} aria-haspopup="listbox" aria-expanded={sortMenuOpen}>{t(sortLabels[sortBy])}</ActionButton><ActionButton className="ghost sort-direction" onClick={() => setSortDirection((current) => current === 'desc' ? 'asc' : 'desc')} title={sortDirection === 'desc' ? t("当前倒序，点击切换为正序") : t("当前正序，点击切换为倒序")} aria-label={sortDirection === 'desc' ? t("倒序，点击切换为正序") : t("正序，点击切换为倒序")}>{sortDirection === 'desc' ? '↓' : '↑'}</ActionButton>{sortMenuOpen && <div className="sort-menu" role="listbox">{(Object.keys(sortLabels) as SortBy[]).map((option) => <ActionButton key={option} className={sortBy === option ? 'active' : ''} role="option" aria-selected={sortBy === option} onClick={() => { setSortBy(option); setSortMenuOpen(false); }}>{t(sortLabels[option])}</ActionButton>)}</div>}</div></div></div>
-       <div className="library-browser">{timeSeeking||timeSeekError?<div className="timeline-position-state" role="status" aria-live="polite" aria-busy={timeSeeking} style={{'--preview-card-size':`${thumbnailSize}px`} as React.CSSProperties}><h3>{timeAnchor?timeAnchor.replace('-',t("年"))+t("月"):t("图库起点")}</h3>{timeSeekError?<><p>{timeSeekError}</p><ActionButton className="ghost" onClick={()=>timeAnchor?jumpMonth(timeAnchor):jumpMonthReset()}>{t("重试")}</ActionButton></>:<><p>{t("正在加载该位置的媒体…")}</p><div className="timeline-position-skeleton" aria-hidden="true">{Array.from({length:24},(_,index)=><span key={index}/>)}</div></>}</div>:media.length === 0 ? <div className="empty"><div className="empty-icon">▧</div><h3>{query.trim() || searchChips.length ? t("没有匹配媒体") : t("还没有媒体")}</h3><p>{query.trim() || searchChips.length ? t("尝试更换文件名或标签。") : t("添加一个本地目录开始建立图库。")}</p>{!query.trim() && searchChips.length === 0 && <ActionButton className="primary" onClick={() => addFolder()}>{t("添加图库目录")}</ActionButton>}</div> : <GroupedMediaGrid selectionSource={{...mediaRequest(),scope:'library',query:mediaRequest().query??''}} tagRevision={organizationRevision} monthCounts={Object.fromEntries(timelineMonths.map(row=>[`${row.month.slice(0,4)}年${Number(row.month.slice(5))}月`,row.count]))} windowKey={mediaWindow.current.key} startOffset={mediaStart} onStartReached={()=>void loadPreviousMedia()} items={media} thumbnails={thumbnails} selected={selected} onToggle={toggleSelected} onOpen={openPreview} onContextMenu={openContextMenu} onVisible={handleVisibleMedia} onEndReached={() => void loadMoreMedia()} onSelectMany={setSelected} editMode={editMode} view={homeView} cardSize={thumbnailSize} hasMore={canLoadMore} loadingMore={loadingMore} groupByMonth={homeView==='time' && (sortBy === 'fileTime' || sortBy === 'capturedAt')} capturedTime={sortBy === 'capturedAt'} />}{(sortBy==='fileTime' || sortBy==='capturedAt') && <LibraryTimeAxis months={timelineMonths} anchor={timeAnchor} onJump={jumpMonth} onReset={()=>jumpMonthReset()}/>}</div><div className="batch-bar selection-bar"><div className="selection-context"><div><span className="edit-mode-control"><span>{t("编辑模式")}</span><ToggleSwitch checked={editMode} onChange={()=>setEditMode(value=>!value)} label={t("编辑模式")}/></span><span className="selection-count">{selected.size ? t("已选择 {0} 项", [selected.size]) : t("未选择媒体")}</span><span className="edit-mode-help"><ActionButton className="edit-mode-info" aria-label={t("编辑模式说明")} aria-describedby="edit-mode-tip">?</ActionButton><span id="edit-mode-tip" role="tooltip">{t("关闭：点击空白处清空选择项。")}<br/>{t("开启：点击空白处不清空选择项，多选操作反选项目，编辑操作成功后清空选择项")}</span></span></div><small>{editMode?t("拖动空白处框选 · 框选 / Shift 多选可反选"):t("拖动空白处框选 · Ctrl / Shift 多选")}</small></div><ActionButton className="ghost" disabled={!selected.size} onClick={() => addSelectedToNamedAlbum()}>{t("加入相册")}</ActionButton><ActionButton className="primary" disabled={!selected.size} onClick={() => openTagDialog()}>{t("编辑标签")}</ActionButton><ActionButton className="ghost" disabled={!selected.size} onClick={() => setExporting({ mediaIds: [...selected] })}>{t("导出")}</ActionButton><ActionButton className="ghost" disabled={!selected.size} onClick={() => hideSelectedMedia()}>{t("隐藏")}</ActionButton><ActionButton className="ghost" disabled={!selected.size} onClick={() => deleteSelectedMedia()}>{t("删除")}</ActionButton></div></section></MediaActivity.Provider>}
-      {active==='albums'&&!albumsReady&&<section className="content">{albumMetadataError?<><p role="alert">{albumMetadataError}</p><ActionButton className="ghost" onClick={refreshMetadata}>{t('重试')}</ActionButton></>:<p role="status">{t('正在加载相册与标签…')}</p>}</section>}{visitedPages.has('albums') && albumsReady && <div className="page-host" hidden={active!=='albums'}><MediaActivity.Provider value={windowVisible&&active==='albums'}><AlbumsPage revision={organizationRevision} onSortChange={setAlbumSort} onSelectMany={setSelected} onClear={clearSelection} onLoadMoreReady={registerAlbumMore} onDeleteJobStarted={id=>announceBackgroundTask(id,'delete')} albums={albums} tags={tags} thumbnails={thumbnails} selected={selected} onToggle={toggleSelected} onOpen={openPreview} onVisible={handleVisibleMedia} onContextMenu={openContextMenu} onChanged={refreshTagChanges} onMediaChange={setAlbumMedia} onAlbumChange={handleAlbumChange} onExportAlbum={(id) => setExporting({ albumId: id })} albumReveal={albumReveal} /></MediaActivity.Provider></div>}
+       <div className="library-browser">{timeSeeking||timeSeekError?<div className="timeline-position-state" role="status" aria-live="polite" aria-busy={timeSeeking} style={{'--preview-card-size':`${thumbnailSize}px`} as React.CSSProperties}><h3>{timeAnchor?timeAnchor.replace('-',t("年"))+t("月"):t("图库起点")}</h3>{timeSeekError?<><p>{timeSeekError}</p><ActionButton className="ghost" onClick={()=>timeAnchor?jumpMonth(timeAnchor):jumpMonthReset()}>{t("重试")}</ActionButton></>:<><p>{t("正在加载该位置的媒体…")}</p><div className="timeline-position-skeleton" aria-hidden="true">{Array.from({length:24},(_,index)=><span key={index}/>)}</div></>}</div>:media.length === 0 ? <div className="empty"><div className="empty-icon">▧</div><h3>{fileQuery || searchChips.length ? t("没有匹配媒体") : t("还没有媒体")}</h3><p>{fileQuery || searchChips.length ? t(fileQuery?"尝试更换文件名。":"尝试更换文件名或标签。") : t("添加一个本地目录开始建立图库。")}</p>{!fileQuery && searchChips.length === 0 && <ActionButton className="primary" onClick={() => addFolder()}>{t("添加图库目录")}</ActionButton>}</div> : <GroupedMediaGrid selectionSource={{...mediaRequest(),scope:'library',query:mediaRequest().query??''}} tagRevision={organizationRevision} monthCounts={Object.fromEntries(timelineMonths.map(row=>[`${row.month.slice(0,4)}年${Number(row.month.slice(5))}月`,row.count]))} windowKey={mediaWindow.current.key} startOffset={mediaStart} onStartReached={()=>void loadPreviousMedia()} items={media} thumbnails={thumbnails} selected={selected} onToggle={toggleSelected} onOpen={openPreview} onContextMenu={openContextMenu} onVisible={handleVisibleMedia} onEndReached={() => void loadMoreMedia()} onSelectMany={setSelected} editMode={editMode} view={homeView} cardSize={thumbnailSize} hasMore={canLoadMore} loadingMore={loadingMore} groupByMonth={homeView==='time' && (sortBy === 'fileTime' || sortBy === 'capturedAt')} capturedTime={sortBy === 'capturedAt'} />}{(sortBy==='fileTime' || sortBy==='capturedAt') && <LibraryTimeAxis months={timelineMonths} anchor={timeAnchor} onJump={jumpMonth} onReset={()=>jumpMonthReset()}/>}</div><div className="batch-bar selection-bar"><div className="selection-context"><div><span className="edit-mode-control"><span>{t("编辑模式")}</span><ToggleSwitch checked={editMode} onChange={()=>setEditMode(value=>!value)} label={t("编辑模式")}/></span><span className="selection-count">{selected.size ? t("已选择 {0} 项", [selected.size]) : t("未选择媒体")}</span><span className="edit-mode-help"><ActionButton className="edit-mode-info" aria-label={t("编辑模式说明")} aria-describedby="edit-mode-tip">?</ActionButton><span id="edit-mode-tip" role="tooltip">{t("关闭：点击空白处清空选择项。")}<br/>{t("开启：点击空白处不清空选择项，多选操作反选项目，编辑操作成功后清空选择项")}</span></span></div><small>{editMode?t("拖动空白处框选 · 框选 / Shift 多选可反选"):t("拖动空白处框选 · Ctrl / Shift 多选")}</small></div><ActionButton className="ghost" disabled={!selected.size} onClick={() => addSelectedToNamedAlbum()}>{t("加入相册")}</ActionButton><ActionButton className="primary" disabled={!selected.size} onClick={() => openTagDialog()}>{t("编辑标签")}</ActionButton><ActionButton className="ghost" disabled={!selected.size} onClick={() => setExporting({ mediaIds: [...selected] })}>{t("导出")}</ActionButton><ActionButton className="ghost" disabled={!selected.size} onClick={() => hideSelectedMedia()}>{t("隐藏")}</ActionButton><ActionButton className="ghost" disabled={!selected.size} onClick={() => deleteSelectedMedia()}>{t("删除")}</ActionButton></div></section></MediaActivity.Provider>}
+      {active==='albums'&&!albumsReady&&<section className="content">{albumMetadataError?<><p role="alert">{albumMetadataError}</p><ActionButton className="ghost" onClick={refreshMetadata}>{t('重试')}</ActionButton></>:<p role="status">{t('正在加载相册与标签…')}</p>}</section>}{visitedPages.has('albums') && albumsReady && <div className="page-host" hidden={active!=='albums'}><MediaActivity.Provider value={windowVisible&&active==='albums'}><AlbumsPage revision={organizationRevision} onSortChange={setAlbumSort} onSelectMany={setSelected} onClear={clearSelection} onLoadMoreReady={registerAlbumMore} onDeleteJobStarted={id=>announceBackgroundTask(id,'delete')} onDeleted={applyAlbumDeletion} albums={albums} tags={tags} thumbnails={thumbnails} selected={selected} onToggle={toggleSelected} onOpen={openPreview} onVisible={handleVisibleMedia} onContextMenu={openContextMenu} onChanged={refreshTagChanges} onMediaChange={setAlbumMedia} onAlbumChange={handleAlbumChange} onExportAlbum={(id) => setExporting({ albumId: id })} albumReveal={albumReveal} /></MediaActivity.Provider></div>}
       {active==='tags'&&!tagsReady&&<section className="content">{tagMetadataError?<><p role="alert">{tagMetadataError}</p><ActionButton className="ghost" onClick={refreshMetadata}>{t('重试')}</ActionButton></>:<p role="status">{t('正在加载相册与标签…')}</p>}</section>}{visitedPages.has('tags') && tagsReady && <div className="page-host" hidden={active!=='tags'}><MediaActivity.Provider value={windowVisible&&active==='tags'}><TagsPage onSortChange={setTagSort} onSelectMany={setSelected} onClear={clearSelection} onTagChange={setPlaybackTagId} onLoadMoreReady={registerTagMore} tags={tags} thumbnails={thumbnails} selected={selected} onChanged={refreshTagChanges} onMediaChange={setTagMedia} onSelect={toggleSelected} onOpen={openPreview} onVisible={handleVisibleMedia} onContextMenu={openContextMenu} /></MediaActivity.Provider></div>}
       {albumEditor && <LibraryFormDialog key={albumEditor === 'create' ? 'new' : albumEditor.id} title={albumEditor === 'create' ? t("新建相册") : t("编辑相册")} initialName={albumEditor === 'create' ? '' : albumEditor.name} initialDescription={albumEditor === 'create' ? '' : albumEditor.description} nameLabel={t("相册名称")} maxLength={200} onClose={() => setAlbumEditor(null)} onSave={async (name, description) => {
         if (albumEditor === 'create') await window.lumina.command({ type: 'albums.create', name, description });
         else await window.lumina.command({ type: 'albums.update', id: albumEditor.id, name, description });
         await refresh(); setMessage(albumEditor === 'create' ? t("相册已创建") : t("相册已更新"));
       }} />}
-      {albumPickerMediaIds && <AlbumPickerDialog albums={albums.filter((album) => album.kind !== 'smart' && album.kind!=='folder')} mediaCount={albumPickerMediaIds.length} onClose={() => setAlbumPickerMediaIds(null)} onCreate={async name=>{const created=await window.lumina.command({type:'albums.create',name,description:''}) as Album;const next=await window.lumina.command({type:'albums.list'});setAlbums(next as Album[]);return created;}} onSave={async (ids) => {
+      {albumPickerMediaIds && <AlbumPickerDialog albums={albums.filter((album) => album.kind !== 'smart' && album.kind!=='folder')} mediaCount={albumPickerMediaIds.length} onClose={() => setAlbumPickerMediaIds(null)} onCreate={async name=>{const created=await window.lumina.command({type:'albums.create',name,description:''}) as Album;await refreshAlbumCatalog();return created;}} onSave={async (ids) => {
         for (const id of ids) for(let offset=0;offset<albumPickerMediaIds.length;offset+=1000) await window.lumina.command({ type: 'albums.addMedia', id, mediaIds: albumPickerMediaIds.slice(offset,offset+1000) });
         await refreshTagChanges();
         clearSelection(); setMessage(t("已加入 {0} 个相册", [ids.length]));
       }} />}
       {albumDeleting && <LibraryConfirmDialog title={t("删除相册")} description={t("删除相册「{0}」？仅移除相册和媒体引用，保留原文件。", [albumDeleting.name])} onClose={() => setAlbumDeleting(null)} onConfirm={async () => {
-        await window.lumina.command({ type: 'albums.delete', id: albumDeleting.id });
-        if (selectedAlbumId === albumDeleting.id) { setSelectedAlbumId(null); setAlbumMedia([]); }
-        await refresh(); setMessage(t("相册已删除"));
+        const {deletedIds}=await window.lumina.command({type:'albums.delete',id:albumDeleting.id}) as {deletedIds:string[]};
+        const removed=deletedIds.length?deletedIds:[albumDeleting.id];
+        if(selectedAlbumId&&removed.includes(selectedAlbumId)){setSelectedAlbumId(null);setAlbumMedia([]);}
+        applyAlbumDeletion(removed);setMessage(t("相册已删除"));
       }} />}
-      {active === 'settings' && <section className="content"><div className="section-head"><div><h2>{settingsSection === 'general' ? t("设置 · 常规") : settingsSection === 'theme' ? t("设置 · 主题") : settingsSection === 'account' ? t("设置 · 账号管理") : t("设置 · 关于")}</h2><p>{settingsSection === 'general' ? t("管理图库目录、索引状态和本地任务。") : settingsSection === 'theme' ? t("管理内置主题与自定义主题。") : settingsSection === 'account' ? t("管理本地账号、访问权限和操作记录。") : t("光匣 Lumina 本地照片与视频管理器。")}</p></div></div>{settingsSection === 'general' ? <div className="general-settings-stack"><CollapsibleSetting id="language" title="语言"><LanguageSettings/></CollapsibleSetting><CollapsibleSetting id="window" title="窗口与后台运行"><WindowSettings/></CollapsibleSetting>{(!account.enabled||account.user?.role==='admin')&&<CollapsibleSetting id="lan" title="局域网查看"><LanSettings/></CollapsibleSetting>}<CollapsibleSetting id="directories" title="图库目录"><DirectorySettings roots={roots.filter(root=>!root.hidden)} mediaCount={mediaStats.total} albumCount={albums.length} busy={busy} taskBusyId={taskBusyId} onAdd={addFolder} onSetup={root=>setDirectorySetup({absolutePath:root.absolutePath,root})} onTags={root=>openTagDialog(root)} onScan={rescanRoot} onToggle={setRootEnabled} onRemove={removeRoot}/></CollapsibleSetting><CollapsibleSetting id="import" title="导入设置"><ImportSettings/></CollapsibleSetting><CollapsibleSetting id="cache" title="缓存设置"><CacheSettings/></CollapsibleSetting><CollapsibleSetting id="organization" title="整理与文件设置"><OrganizationSettings onChanged={refreshTagChanges} /></CollapsibleSetting><CollapsibleSetting id="backup" title="备份与恢复"><BackupSettings/></CollapsibleSetting><CollapsibleSetting id="history" title="任务历史"><TaskHistorySettings/></CollapsibleSetting><CollapsibleSetting id="tasks" title="任务状态"><TaskManager tasks={tasks} onRefresh={refreshTasks} onRetryThumbnail={retryTask} /></CollapsibleSetting></div> : settingsSection==='account'?<AccountSettings onOpenHidden={()=>navigate('hidden')} onChanged={async()=>{await refreshRoots();await refreshTagChanges();}}/> : <div className="settings-card"><div><strong>{settingsSection === 'theme' ? 'Lumina Light' : t("光匣 Lumina")}</strong><p>{settingsSection === 'theme' ? t("当前主题 · 蓝白基础主题") : t("开发版本 {0} · 本地数据保护",[appVersion])}</p>{settingsSection==='about'&&<RecoveryEntry/>}</div>{settingsSection === 'theme' && <ActionButton className="ghost" onClick={() => setMessage(t("自定义主题将在后续版本接入"))}>{t("管理主题")}</ActionButton>}</div>}</section>}
-      <ImportController/>{directorySetup && <DirectorySetupDialog {...directorySetup} tags={tags} onClose={()=>setDirectorySetup(null)} onSaved={id=>{if(id){window.dispatchEvent(new CustomEvent('lumina-job-started',{detail:{id,kind:'directory-rules',began:Date.now()}}));}void refresh();setMessage(id?(directorySetup.root?t("目录规则已保存，正在后台应用于已索引媒体"):t("目录已添加，正在后台扫描并应用规则")):t("目录设置已保存"));}}/>}
+      {active === 'settings' && <section className="content"><div className="section-head"><div><h2>{settingsSection === 'general' ? t("设置 · 常规") : settingsSection === 'theme' ? t("设置 · 主题") : settingsSection === 'account' ? t("设置 · 账号管理") : t("设置 · 关于")}</h2><p>{settingsSection === 'general' ? t("管理图库目录、索引状态和本地任务。") : settingsSection === 'theme' ? t("管理内置主题与自定义主题。") : settingsSection === 'account' ? t("管理本地账号、访问权限和操作记录。") : t("光匣 Lumina 本地照片与视频管理器。")}</p></div></div>{settingsSection === 'general' ? <div className="general-settings-stack"><CollapsibleSetting id="language" title="语言"><LanguageSettings/></CollapsibleSetting><CollapsibleSetting id="window" title="窗口与后台运行"><WindowSettings/></CollapsibleSetting>{(!account.enabled||account.user?.role==='admin')&&<CollapsibleSetting id="lan" title="局域网查看" reveal={revealLan} onRevealed={()=>setRevealLan(false)}><LanSettings/></CollapsibleSetting>}{(!account.enabled||account.user?.role==='admin')&&<CollapsibleSetting id="public-access" title="公网访问"><PublicAccessSettings/></CollapsibleSetting>}<CollapsibleSetting id="directories" title="图库目录"><DirectorySettings roots={roots.filter(root=>!root.hidden)} mediaCount={mediaStats.total} albumCount={albums.length} busy={busy} taskBusyId={taskBusyId} onAdd={addFolder} onSetup={root=>setDirectorySetup({absolutePath:root.absolutePath,root})} onTags={root=>openTagDialog(root)} onScan={rescanRoot} onToggle={setRootEnabled} onRemove={removeRoot}/></CollapsibleSetting><CollapsibleSetting id="import" title="导入设置"><ImportSettings/></CollapsibleSetting>{(!account.enabled||account.user?.role==='admin')&&<CollapsibleSetting id="migration" title="数据迁移"><DataMigration openCache={()=>setRevealCache(true)} openVault={()=>setMigrationVault(true)}/></CollapsibleSetting>}<CollapsibleSetting id="cache" title="缓存设置" reveal={revealCache} onRevealed={()=>setRevealCache(false)}><CacheSettings/></CollapsibleSetting><CollapsibleSetting id="organization" title="整理与文件设置"><OrganizationSettings onChanged={refreshTagChanges} /></CollapsibleSetting><CollapsibleSetting id="backup" title="备份与恢复"><BackupSettings/></CollapsibleSetting><CollapsibleSetting id="history" title="任务历史"><TaskHistorySettings/></CollapsibleSetting><CollapsibleSetting id="tasks" title="任务状态"><TaskManager tasks={tasks} onRefresh={refreshTasks} onRetryThumbnail={retryTask} /></CollapsibleSetting></div> : settingsSection==='account'?<AccountSettings onOpenHidden={()=>navigate('hidden')} onChanged={async()=>{await refreshRoots();await refreshTagChanges();}}/> : <div className="settings-card"><div><strong>{settingsSection === 'theme' ? (uiTheme==='dark'?t("Lumina Black"):t("Lumina Light")) : t("光匣 Lumina")}</strong><p>{settingsSection === 'theme' ? (uiTheme==='dark'?t("当前主题 · 黑色主题"):t("当前主题 · 蓝白基础主题")) : t("开发版本 {0} · 本地数据保护",[appVersion])}</p>{settingsSection==='about'&&<RecoveryEntry/>}</div>{settingsSection === 'theme' && <div className="theme-choices"><ActionButton className={uiTheme==='light'?'primary':'ghost'} aria-pressed={uiTheme==='light'} onClick={()=>{applyUiTheme('light');setUiTheme('light')}}>{t("浅色")}</ActionButton><ActionButton className={uiTheme==='dark'?'primary':'ghost'} aria-pressed={uiTheme==='dark'} onClick={()=>{applyUiTheme('dark');setUiTheme('dark')}}>{t("黑色")}</ActionButton></div>}</div>}</section>}
+      <ImportController onNotice={setMessage}/>{directorySetup && <DirectorySetupDialog {...directorySetup} tags={tags} onClose={()=>setDirectorySetup(null)} onSaved={id=>{if(id){window.dispatchEvent(new CustomEvent('lumina-job-started',{detail:{id,kind:'directory-rules',began:Date.now()}}));}void refresh();setMessage(id?(directorySetup.root?t("目录规则已保存，正在后台应用于已索引媒体"):t("目录已添加，正在后台扫描并应用规则")):t("目录设置已保存"));}}/>}
       <HiddenNotice onManage={()=>{setActive('settings');setSettingsSection('account');}}/>{hiddenReason && <HiddenReasonDialog reason={hiddenReason} onClose={()=>setHiddenReason(null)} onShow={()=>applyVisibility(hiddenReason.ids,false,hiddenReason.byMedia)} onEdit={()=>{const ids=hiddenReason.ids;setHiddenReason(null);void openTagDialog(undefined,ids);}}/>}
 
       {tagDialogMode && <div className="dialog-backdrop" onClick={closeTagDialog}><section ref={tagDialogRef} className="tag-dialog" role="dialog" aria-modal="true" aria-label={t("编辑标签")} onClick={(event) => event.stopPropagation()}><div className="dialog-head"><div><strong>{t("编辑标签")}</strong><p>{t("已选择")}{tagTargetIds.length}{t("项媒体")}</p>{tagRoot && <p className="dialog-hint" title={tagRoot.absolutePath}>{t("目录：")}{tagRoot.label}{t("· 包含子目录和隐藏/停用项目，不含回收站")}</p>}</div><ActionButton className="icon-button" disabled={busy} onClick={closeTagDialog}>×</ActionButton></div><div className="tag-dialog-section"><label>{t("当前标签")}</label>{tagDialogLoading ? <p className="dialog-hint">{t("正在读取标签…")}</p> : tagDialogTags.length === 0 ? <p className="dialog-hint">{t("选中媒体暂无标签")}</p> : <MediaTagAssignments tags={tagDialogTags} selectedCount={tagTargetIds.length} busy={busy} onRemove={removeTagFromDialog}/>}</div>{<div className="dialog-form"><TagAutocomplete value={tagDialogName} onChange={setTagDialogName} onCommit={(value,pathIds,allPaths)=>void addTagFromDialog(value,pathIds,allPaths)} suggestions={matchingTags(tagDialogName,true)} allTags={orderedTags().filter(tag=>!tag.directory)} onCreateChild={setTagChildParent} disabled={busy}/><label className="tag-continuous"><input type="checkbox" checked={continuousTags} onChange={(event)=>setContinuousTags(event.target.checked)}/>{t("连续添加")}</label><ActionButton className="primary" disabled={busy || !tagDialogName.trim()} onClick={() => addTagFromDialog()}>{t("添加")}</ActionButton></div>}{tagTargetIds.length>1 && <p className="dialog-hint tag-editor-selection-hint">{t("只有所有选中媒体都拥有的共同标签可以移除。")}</p>}<div className="dialog-footer tag-editor-footer"><ActionButton className="ghost" disabled={busy} onClick={closeTagDialog}>{t("完成")}</ActionButton></div></section></div>}
       {tagConverting&&<LibraryConfirmDialog title={t('指定标签路径')} description={t('旧关联适用于所有路径。是否将此标签的旧关联替换为「{0}」？其他标签及已明确添加的路径保留。',[tagConverting.pathIds.map(id=>tags.find(tag=>tag.id===id)?.name??'').join(' > ')])} confirmLabel={t('使用此路径')} onClose={()=>setTagConverting(null)} onConfirm={()=>addTagFromDialog(tagConverting.name,tagConverting.pathIds,false,true)}/>}
       {tagRemoving&&<LibraryConfirmDialog title={t('移除标签分支')} description={t('将从所选媒体中移除以下标签关联，其他分支保持保留：{0}',[tagRemoving.descendantPaths?.join('、')??tagRemoving.path])} confirmLabel={t('移除关联')} onClose={()=>setTagRemoving(null)} onConfirm={()=>removeTagFromDialog(tagRemoving.key,true)}/>}
-{preview && <MediaViewer onMediaAction={viewerMediaAction} item={preview} items={previewItems} source={playbackSource} revision={playbackRevision} onWindowChange={setViewerWindow} slideshow={slideshow} idle={idlePlayback} onChange={setPreview} onClose={() => { setPreview(null); setSlideshow(false); }} onDelete={(id,permanent=false) => requestMediaDeletion([id],permanent)} onExport={(ids) => setExporting({ mediaIds: ids })} onNearEnd={() => { if (active === 'library') void loadMoreMedia(); else if(active==='albums')albumMoreRef.current();else if(active==='tags')tagMoreRef.current(); }} />}
+{preview && <MediaViewer onMediaAction={viewerMediaAction} item={preview} items={previewItems} thumbnails={thumbnails} source={playbackSource} revision={playbackRevision} onWindowChange={setViewerWindow} slideshow={slideshow} idle={idlePlayback} onChange={setPreview} onClose={() => { setPreview(null); setSlideshow(false); }} onDelete={(id,permanent=false) => requestMediaDeletion([id],permanent)} onExport={(ids) => setExporting({ mediaIds: ids })} onNearEnd={() => { if (active === 'library') void loadMoreMedia(); else if(active==='albums')albumMoreRef.current();else if(active==='tags')tagMoreRef.current(); }} />}
       {detailMedia && <MediaDetailsDialog item={detailMedia} onClose={() => setDetailMedia(null)} />}
       {albumChoices&&<AlbumChoiceDialog albums={albumChoices} onClose={()=>{setAlbumChoices(null);setAlbumChoiceMediaId(null);}} onChoose={id=>{if(albumChoiceMediaId)navigateToAlbumMedia(id,albumChoiceMediaId);setAlbumChoices(null);setAlbumChoiceMediaId(null);}}/>}
       {contextMenu && <div ref={contextMenuRef} className="context-menu" style={{ left: contextMenu.x, top: contextMenu.y }} onMouseDown={(event) => event.stopPropagation()}><ActionButton onClick={() => { openPreview(contextMenu.item); setContextMenu(null); }}>{t("打开")}</ActionButton><ActionButton onClick={()=>viewInAlbum(contextMenu.item)}>{t("在相册中查看")}</ActionButton><ActionButton permission="copy" onClick={() => copyContextMedia()}>{t("复制")}{contextMenu.item.kind === 'video' ? t("文件") : t("图片")}</ActionButton><ActionButton onClick={() => startSlideshow(contextMenu.item)}>{t("幻灯片")}</ActionButton><ActionButton onClick={() => addContextMediaToAlbum()}>{t("加入相册…")}</ActionButton>{active==='albums' && m2Album?.kind!=='folder' && m2Album && <ActionButton onClick={()=>setCover(contextMenu.item.id)}>{t("设置为封面")}</ActionButton>}<ActionButton onClick={() => updateContextTag('add')}>{t("编辑标签…")}</ActionButton><ActionButton onClick={() => hideContextMedia()}>{active==='hidden'?t("取消隐藏"):t("隐藏")}</ActionButton><ActionButton permission="export" onClick={exportContextMedia}>{t("导出")}{contextMenu.item.kind === 'video' ? t("视频") : t("原图")}…</ActionButton><ActionButton onClick={() => openDetails(contextMenu.item)}>{t("详情")}</ActionButton><ActionButton onClick={async ()=>{await window.lumina.native({action:'show-file',mediaIds:[contextMenu.item.id]}).catch(error=>setMessage(userErrorMessage(error)));setContextMenu(null);}}>{t("在资源管理器中打开")}</ActionButton>{account.user?.role==='admin'&&account.enabled&&active!=='trash'&&<ActionButton onClick={()=>{setVaultImportIds(selected.has(contextMenu.item.id)?[...selected]:[contextMenu.item.id]);setContextMenu(null);}}>{t('移入保险库')}</ActionButton>}<ActionButton className="danger" onClick={() => removeContextMedia()}>{t("删除")}</ActionButton></div>}

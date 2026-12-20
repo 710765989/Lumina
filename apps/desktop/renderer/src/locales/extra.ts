@@ -1,4 +1,7 @@
 export const extraMessages:Record<string,readonly [string,string]>={
+ "收起侧边栏":["Collapse sidebar","サイドバーを折りたたむ"],
+ "展开侧边栏":["Expand sidebar","サイドバーを展開"],
+ "主导航":["Main navigation","メインナビゲーション"],
  "仅开放查看，不开放编辑、上传、隐藏内容或保险库。":["View only. Editing, uploads, hidden content and the Vault are unavailable.", "閲覧専用です。編集、アップロード、非表示の内容、保管庫は利用できません。"],
  "正在开启服务…":["Starting service…", "サービスを開始中…"],
  "启动时自动开启局域网查看":["Start LAN viewing automatically when Lumina starts", "Lumina起動時にLAN閲覧を自動で開始"],

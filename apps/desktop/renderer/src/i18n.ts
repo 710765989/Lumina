@@ -1,10 +1,11 @@
+import {m4Messages} from './locales/m4';
 import {m3SecurityMessages} from './locales/m3-security';
 import {catalog} from './locales/catalog';
 import {extraMessages} from './locales/extra';
 import {backendMessages} from './locales/backend';
 import {dataProtectionMessages} from './locales/data-protection';
 import {securityMessages} from './locales/security';
-Object.assign(catalog,backendMessages,extraMessages,dataProtectionMessages,securityMessages,m3SecurityMessages);
+Object.assign(catalog,m4Messages,backendMessages,extraMessages,dataProtectionMessages,securityMessages,m3SecurityMessages);
 
 export type Language = 'zh-CN' | 'en' | 'ja';
 export const languages: readonly {value:Language;label:string}[] = [

@@ -1,9 +1,10 @@
-import {lanCommandSchema} from '@lumina/contracts';
+import {ShareRenders} from './share-renders.js';
+import {lanCommandSchema,publicAccessCommandSchema} from '@lumina/contracts';
 import {LanSharing} from './lan-sharing.js';
 import {changeMediaAvailability} from '@lumina/storage';
 import {ordinaryAlbumTagPaths} from '@lumina/storage';
 import {traceUser4,diagnosticAsync,diagnosticStep} from './account-diagnostics.js';
-import {albumCatalogHiding} from '@lumina/storage';
+import {albumCatalogHiding,setAlbumParent} from '@lumina/storage';
 import {setDirectoryHidden,directoryHiddenSql} from '@lumina/storage';
 import {LivePhotos} from './live-photo.js';
 import {existingDirectoryAlbums,managedAlbumPrivacyScope} from './directory-album-visibility.js';
@@ -16,6 +17,7 @@ import {JapaneseReadings} from './japanese-readings.js';
 import {LocalSecurity} from './local-security.js';
 import {AccountAccess} from './account-access.js';
 import {securityCommandSchema} from '@lumina/contracts';
+import {DatabaseLocation} from './database-location.js';
 import {LibraryBackups} from './library-backup.js';
 import {TaskHistory} from './task-history.js';
 import {dataProtectionCommandSchema} from '@lumina/contracts';
@@ -77,6 +79,8 @@ import {
   unhideMedia,
   updateAlbum,
 } from '@lumina/storage';
+import {BrowserVideo} from './browser-video.js';
+import {imageColorInfo} from './hdr.js';
 import { addAndScanLibraryRoot, generateMediaThumbnail, getCachedThumbnail, getHealth, scanDirectory,scanIsActive } from './index.js';
 import { OrganizationService } from './organization-service.js';
 import { RootWatcher } from './root-watcher.js';
@@ -86,7 +90,7 @@ import path from 'node:path';
 export class LibraryService {
   readonly lan:LanSharing;
   readonly livePhotos:LivePhotos;readonly vault:Vault;readonly recovery:SecurityRecovery;readonly security:LocalSecurity;readonly accountAccess:AccountAccess;
-  readonly backups:LibraryBackups;readonly history:TaskHistory;
+  readonly databaseLocation:DatabaseLocation;readonly backups:LibraryBackups;readonly history:TaskHistory;
   readonly organization: OrganizationService;
   private japanese=new JapaneseReadings();
   readonly watcher: RootWatcher;readonly directories:DirectoryImports;readonly imports:MediaImports;readonly cacheLocation:CacheLocation;private cacheOperations=0;
@@ -133,25 +137,34 @@ export class LibraryService {
   private thumbnailLookups=new Map<string,Promise<any>>();
   private thumbnailFailures=new Map<string,{at:number;error:unknown}>();
   private thumbnailTaskIds=new Map<string,string>();
-  constructor(private readonly db: LuminaDatabase, private thumbnailCacheRoot?: string, options: { mobileAssetRoot?:string;diagnosticSink?:(event:import('@lumina/contracts').User4DiagnosticEvent)=>void;defaultCacheRoot?:string;defaultVaultRoot?:string;notify?: () => void;securityNotify?:()=>void;vaultNotify?:(change:import('@lumina/contracts').VaultChange)=>void;maintenanceOnly?:boolean; systemTrash?: (file: string) => Promise<void> } = {}) {
+  constructor(private readonly db: LuminaDatabase, private thumbnailCacheRoot?: string, options: { profileDatabase?:string;mobileAssetRoot?:string;diagnosticSink?:(event:import('@lumina/contracts').User4DiagnosticEvent)=>void;defaultCacheRoot?:string;defaultVaultRoot?:string;notify?: () => void;securityNotify?:()=>void;vaultNotify?:(change:import('@lumina/contracts').VaultChange)=>void;maintenanceOnly?:boolean; systemTrash?: (file: string) => Promise<void> } = {}) {
     this.diagnosticSink=options.diagnosticSink;this.maintenance=Boolean(options.maintenanceOnly);thumbnailCacheRoot=configuredCacheRoot(db,thumbnailCacheRoot,options.defaultCacheRoot);this.thumbnailCacheRoot=thumbnailCacheRoot;
     this.organization = new OrganizationService(db, thumbnailCacheRoot, ()=>this.notify?.(), options.systemTrash,(id,hidden,tagIds,syncOnly,signal)=>syncOnly?this.syncWindowsVisibility(id,signal):this.handle({type:hidden?'media.hide':'media.unhide',id,tagIds}),id=>[...this.thumbnailRequests.keys()].some(key=>key.startsWith(id+'/')));
     this.notify=()=>{options.notify?.();this.scheduleWindowsSync();}; this.watcher = new RootWatcher(db, this.notify,thumbnailCacheRoot?[thumbnailCacheRoot]:[]);this.directories=new DirectoryImports(db,this.notify,()=>this.watcher.sync());this.imports=new MediaImports(db,this.notify,()=>this.watcher.sync(),thumbnailCacheRoot);this.watcher.ignoreChanges(file=>this.imports.isWriting(file)||Boolean(this.vault?.isWriting(file))||this.organization.recycle.ignoresMissingOriginal(file));
     this.cacheLocation=new CacheLocation(db,thumbnailCacheRoot,options.defaultCacheRoot??thumbnailCacheRoot,this.notify,async(signal)=>{
+      await this.lan?.pauseRenderMedia();
       await this.organization.cacheCleanup.suspend();
       try{while(this.cacheOperations || this.thumbnailRequests.size || this.organization.storage.hasActive() || this.organization.compatibility.hasActive()){signal.throwIfAborted();await new Promise(resolve=>setTimeout(resolve,25));}signal.throwIfAborted();}catch(error){this.organization.cacheCleanup.resume();throw error;}
-    },root=>{this.thumbnailCacheRoot=root;this.thumbnailBatch=undefined;this.organization.setCacheRoot(root);this.imports.setCacheRoot(root);this.watcher.setIgnored([root]);},()=>this.organization.cacheCleanup.resume());
+    },root=>{this.thumbnailCacheRoot=root;this.thumbnailBatch=undefined;this.organization.setCacheRoot(root);this.imports.setCacheRoot(root);this.watcher.setIgnored([root]);},()=>this.organization.cacheCleanup.resume(),()=>[this.vault?.location.directory??'']);
     this.scheduleWindowsSync();
     this.history=new TaskHistory(db,id=>this.historyTaskActive(id),this.notify);
     this.backups=new LibraryBackups(db,()=>!this.cacheOperations&&!this.thumbnailRequests.size&&!this.history.settings().busy&&!this.cacheLocation.settings().moving&&!(this.db.prepare('SELECT id,status FROM tasks').all() as {id:string;status:string}[]).some(task=>['running','queued'].includes(task.status)||this.historyTaskActive(task.id)),this.notify);
-    this.security=new LocalSecurity(db,this.notify,()=>!this.cacheOperations&&!this.thumbnailRequests.size&&!this.history.settings().busy&&!this.cacheLocation.settings().moving&&!(this.db.prepare('SELECT id,status FROM tasks').all() as {id:string;status:string}[]).some(task=>['running','queued'].includes(task.status)||this.historyTaskActive(task.id)),()=>{this.vault?.lock();this.accountAccess?.close();this.lan?.revalidate();this.playbackList=undefined;this.livePhotos?.clear();this.indexReadCache?.clear();this.thumbnailBatch=undefined;this.organization.compatibility.pauseAll();options.securityNotify?.();});
+    this.security=new LocalSecurity(db,this.notify,()=>!this.cacheOperations&&!this.thumbnailRequests.size&&!this.history.settings().busy&&!this.cacheLocation.settings().moving&&!(this.db.prepare('SELECT id,status FROM tasks').all() as {id:string;status:string}[]).some(task=>['running','queued'].includes(task.status)||this.historyTaskActive(task.id)),()=>{this.vault?.lock();this.accountAccess?.close();this.lan?.publicAccess.accountChanged();this.lan?.revalidate();this.playbackList=undefined;this.livePhotos?.clear();this.indexReadCache?.clear();this.thumbnailBatch=undefined;this.organization.compatibility.pauseAll();options.securityNotify?.();});
     this.accountAccess=new AccountAccess(db,this.security);
     const securityIdle=()=>!this.cacheOperations&&!this.thumbnailRequests.size&&!this.cacheLocation.settings().moving&&!this.history.settings().busy&&!(this.db.prepare("SELECT 1 FROM tasks WHERE status IN('running','queued') LIMIT 1").get());
     this.recovery=new SecurityRecovery(db,this.security,securityIdle);
     const database=(db.pragma('database_list') as {name:string;file:string}[]).find(row=>row.name==='main')?.file;
-    this.vault=new Vault(db,path.join(path.dirname(database||path.resolve('data/lumina.db')),'vault'),this.security,this.notify,()=>options.securityNotify?.(),securityIdle,async id=>{try{return (await this.handleTrusted({type:'media.thumbnail',id}) as {cachePath:string}).cachePath;}catch{return undefined;}},async media=>{this.organization.cacheCleanup.enqueue(media);await this.organization.cacheCleanup.flushMedia(media.id);if(db.prepare('SELECT 1 FROM settings WHERE key=?').get('cache-cleanup:'+media.id))throw new Error('部分明文缓存仍被占用，请关闭预览后继续移入');},undefined,change=>{if(options.vaultNotify)options.vaultNotify(change);else options.securityNotify?.();},options.defaultVaultRoot);
+    const profile=options.profileDatabase||database||path.resolve('data/lumina.db');
+    this.vault=new Vault(db,path.join(path.dirname(profile),'vault'),this.security,this.notify,()=>options.securityNotify?.(),securityIdle,async id=>{try{return (await this.handleTrusted({type:'media.thumbnail',id}) as {cachePath:string}).cachePath;}catch{return undefined;}},async media=>{await this.lan?.pauseRenderMedia(media.id);this.organization.cacheCleanup.enqueue(media);await this.organization.cacheCleanup.flushMedia(media.id);if(db.prepare('SELECT 1 FROM settings WHERE key=?').get('cache-cleanup:'+media.id))throw new Error('部分明文缓存仍被占用，请关闭预览后继续移入');},undefined,change=>{if(options.vaultNotify)options.vaultNotify(change);else options.securityNotify?.();},options.defaultVaultRoot);
     this.livePhotos=new LivePhotos(db,id=>{const actor=this.security.principal();this.accountAccess.authorize(actor,{type:'media.filePath',id});this.thumbnailMedia(id);});
-    this.lan=new LanSharing(db,this.security,options.mobileAssetRoot??path.join(path.dirname(process.argv[1]??''),'mobile'),async(id,kind)=>{const result=await this.handleTrusted(kind==='preview'||kind==='preview-full'?{type:'media.previewPath',id,network:kind==='preview',fullSize:kind==='preview-full'}:{type:kind==='thumbnail'?'media.thumbnail':'media.filePath',id}) as {cachePath?:string;absolutePath?:string};return result.cachePath??result.absolutePath!;},()=>this.closed||this.backups.locked||this.cacheLocation.settings().moving,{prepare:async(id,session)=>this.handleTrusted({type:'media.compatibilityPath',id,session}) as Promise<{cachePath:string}>,pause:(id,session)=>this.handleTrusted({type:'media.pauseCompatibility',id,session})});
+    const browserVideo=new BrowserVideo(db,()=>this.thumbnailCacheRoot);
+    this.lan=new LanSharing(db,this.security,options.mobileAssetRoot??path.join(path.dirname(process.argv[1]??''),'mobile'),async(id,kind)=>{const result=await this.handleTrusted(kind==='preview'||kind==='preview-full'?{type:'media.previewPath',id,network:kind==='preview',fullSize:kind==='preview-full'}:kind==='original'?{type:'media.filePath',id}:{type:kind==='thumbnail'?'media.thumbnail':'media.filePath',id}) as {cachePath?:string;absolutePath?:string};return result.cachePath??result.absolutePath!;},()=>this.closed||this.backups.locked||this.cacheLocation.settings().moving,{remux:async(id,signal)=>{
+      await this.cacheLocation.wait();signal.throwIfAborted();this.cacheOperations++;
+      try{return await browserVideo.prepare(id,signal);}finally{this.cacheOperations--;}
+    },prepare:async(id,session)=>this.handleTrusted({type:'media.compatibilityPath',id,session}) as Promise<{cachePath:string}>,pause:(id,session)=>this.handleTrusted({type:'media.pauseCompatibility',id,session})},{execute:(id,stamp,input)=>this.security.withLanAccount(id,stamp,()=>this.handle(input)),validateDirectory:async directory=>{const resolved=await this.imports.validateDestination(directory),vault=this.vault.location.directory;const inside=(parent:string,child:string)=>{const relative=path.relative(parent,child);return !relative||relative!=='..'&&!relative.startsWith('..'+path.sep)&&!path.isAbsolute(relative);};if(inside(vault,resolved)||inside(resolved,vault)||inside(resolved,path.dirname(db.name)))throw Error('手机上传目录不能与保险库或数据库目录重叠');return resolved;},notify:this.notify},new ShareRenders(db,()=>this.thumbnailCacheRoot,async id=>(await this.handleTrusted({type:'media.thumbnail',id}) as {cachePath:string}).cachePath,this.notify),path.dirname(profile));
+    this.databaseLocation=new DatabaseLocation(db,profile,()=>[this.thumbnailCacheRoot??'',this.vault.location.directory],()=>securityIdle()&&!this.vault.busy&&!this.backups.locked&&!this.backups.inProgress);
+    this.organization.extraCacheBusy=name=>this.lan.renderBusy(name)||browserVideo.busy(name);
+    this.organization.extraTaskActive=id=>this.lan.renderActive(id);
     this.organization.cacheCleanup.deferWhile(()=>this.vault.busy);
     this.organization.jobs.beforeItem=(id,mediaId)=>this.accountAccess.assertJob(id,mediaId);
     this.organization.jobs.afterTask=id=>{
@@ -162,13 +175,18 @@ export class LibraryService {
     };
 
   }
-  start() { this.history.start();this.cacheLocation.recover();this.watcher.start();this.organization.cacheCleanup.start();void this.organization.recycle.recover().then(this.notify);void this.lan.restore(); }
-  close() { this.lan.close();this.vault.close();this.accountAccess.close();void this.history.close();this.japanese.close();this.closed=true;clearTimeout(this.windowsTimer);this.organization.jobs.suspendWindowsSync();this.windowsAttributes.close();this.cacheLocation.close();this.imports.close();this.watcher.close();this.organization.compatibility.close();this.organization.hoverVideo.close();this.organization.cacheCleanup.close();this.organization.storage.close(); }
+  start() { this.history.start();this.cacheLocation.recover();this.watcher.start();this.organization.cacheCleanup.start();void this.organization.recycle.recover().then(this.notify);void this.lan.restore();void this.lan.publicAccess.restore(); }
+  close() { this.lan.publicAccess.shutdown();this.lan.actions?.close();this.lan.closeRenders();this.lan.close();this.vault.close();this.accountAccess.close();void this.history.close();this.japanese.close();this.closed=true;clearTimeout(this.windowsTimer);this.organization.jobs.suspendWindowsSync();this.windowsAttributes.close();this.cacheLocation.close();this.imports.close();this.watcher.close();this.organization.compatibility.close();this.organization.hoverVideo.close();this.organization.cacheCleanup.close();this.organization.storage.close(); }
   private thumbnailMedia(id: string) {
     const record = rawMedia(this.db, id); if (!record) throw new Error(`Media not found: ${id}`);
     return { ...record, kind: record.kind as 'photo' | 'video', absolutePath: this.organization.filePath(id) };
   }
 
+  private async thumbnailColor(media:ReturnType<LibraryService['thumbnailMedia']>){
+    if(media.metadata.hdr!==undefined||media.kind!=='photo'||! /\.(?:avif|heic|heif)$/iu.test(media.absolutePath))return;
+    const color=await imageColorInfo(media.absolutePath);if(!this.thumbnailMediaExists(media))throw Error('媒体已变化');
+    updateMetadata(this.db,media.id,color);media.metadata={...media.metadata,...color};
+  }
   private playbackList?:{key:string;revision:number;ids:string[]};
   private indexReadCache=new Map<string,{revision:number;value:unknown}>();
   private albumRead?:{revision:number;work:Promise<unknown>};
@@ -211,9 +229,10 @@ export class LibraryService {
   private thumbnailMediaExists(media:{id:string;fingerprint:string}){return rawMedia(this.db,media.id)?.fingerprint===media.fingerprint;}
 
   private historyCandidates(){
-    return (this.db.prepare("SELECT id,kind,status,payload_json AS payload FROM tasks WHERE status IN('completed','cancelled','failed')").all() as {id:string;kind:string;status:string;payload:string}[]).filter(task=>!this.historyTaskActive(task.id)&&!(task.kind==='vault-move'&&this.vault.location.pending?.id===task.id)&&!(task.kind==='vault'&&this.db.prepare("SELECT 1 FROM vault_jobs WHERE id=? AND state<>'completed'").get(task.id)));
+    return (this.db.prepare("SELECT id,kind,status,payload_json AS payload FROM tasks WHERE status IN('completed','cancelled','failed','queued','paused','pending')").all() as {id:string;kind:string;status:string;payload:string}[]).filter(task=>!this.historyTaskActive(task.id)&&!(task.kind==='vault-move'&&this.vault.location.pending?.id===task.id)&&!(task.kind==='vault'&&this.db.prepare("SELECT 1 FROM vault_jobs WHERE id=? AND state<>'completed'").get(task.id)));
   }
   private historyTaskActive(id:string){
+    if(this.lan?.renderActive(id))return true;
     if(this.vault?.location.pending?.id===id)return true;
     if(this.vault?.location.pending?.id===id)return true;
     if(this.cacheLocation.isActive(id)||this.imports.isActive(id)||[...this.thumbnailTaskIds.values()].includes(id)||this.directories.isActive(id)||this.organization.isTaskActive(id))return true;
@@ -227,7 +246,7 @@ export class LibraryService {
     return traceUser4(username,(input as any)?.type,this.diagnosticSink,()=>this.handleCommand(input));
   }
   private async handleCommand(input:unknown):Promise<unknown>{
-    if(typeof (input as any)?.type==='string'&&(input as any).type.startsWith('lan.')){this.security.requireAdmin();if(this.backups.locked)throw new Error('恢复已准备完成，请重启应用或取消恢复');return this.lan.control(lanCommandSchema.parse(input));}
+    if(typeof (input as any)?.type==='string'&&(input as any).type.startsWith('lan.')){this.security.requireAdmin();if(this.backups.locked)throw new Error('恢复已准备完成，请重启应用或取消恢复');return this.lan.control(String((input as any).type).startsWith('lan.public')?publicAccessCommandSchema.parse(input):lanCommandSchema.parse(input));}
     const m3=m3SecurityCommandSchema.safeParse(input);
     if(m3.success){if(this.backups.locked)throw new Error('恢复已准备完成，请重启应用或取消恢复');const command=m3.data;
       if(command.type==='recovery.restoreVault'){await this.recovery.verify(command.recoveryCode);return this.vault.recoverAccount(command.username,command.password,command.vaultRecoveryCode);}
@@ -237,6 +256,8 @@ export class LibraryService {
       return this.vault.handle(command as any);
     }
     const value=input as any;
+    if(value?.type==='jobs.control'&&this.db.prepare("SELECT 1 FROM tasks WHERE id=? AND kind='share-preview'").get(value.id)){organizationCommandSchema.parse(input);return this.lan.controlRender(value.id,value.action);}
+    if(value?.type==='jobs.control'&&this.db.prepare("SELECT 1 FROM lan_uploads WHERE id=?").get(value.id)){organizationCommandSchema.parse(input);return this.lan.actions?.control(value.id,value.action);}
     if(value?.type==='jobs.control'&&this.db.prepare("SELECT 1 FROM tasks WHERE id=? AND kind='vault-move'").get(value.id)){organizationCommandSchema.parse(input);const actor=this.security.requireAdmin();if(['resume','retry'].includes(value.action))this.vault.lock();return this.vault.location.control(value.id,value.action,()=>this.security.assertCurrent(actor));}
     if(value?.type==='jobs.control'&&(this.db.prepare("SELECT 1 FROM tasks WHERE id=? AND kind='vault'").get(value.id))){organizationCommandSchema.parse(input);return this.vault.handle(value.action==='pause'||value.action==='cancel'?{type:'vault.control',id:value.id,action:value.action}:{type:'vault.resume',id:value.id});}
 
@@ -266,13 +287,20 @@ export class LibraryService {
   private async handleTrusted(input:unknown):Promise<unknown>{
     const kind=(input as any)?.type;
     if(this.backups.locked&&!['backup.status','backup.cancelRestore','health'].includes(kind))throw new Error('恢复已准备完成，请重启应用或取消恢复');
-    if(typeof kind==='string'&&(kind.startsWith('backup.')||kind.startsWith('history.'))){
+    if(typeof kind==='string'&&(kind.startsWith('backup.')||kind.startsWith('history.')||kind.startsWith('database.'))){
       const command=dataProtectionCommandSchema.parse(input);
       switch(command.type){
+        case 'database.status':return this.databaseLocation.status();
+        case 'database.preview':return this.databaseLocation.preview(command.directory);
+        case 'database.schedule':
+        case 'database.cancel':{
+          const actor=this.security.requireAdmin();
+          return this.databaseLocation.update(command.type==='database.schedule'?command:null,()=>this.security.assertCurrent(actor));
+        }
         case 'backup.status':return this.backups.status();
         case 'backup.create':return this.backups.create(command.directory,command.preferences);
         case 'backup.preview':return this.backups.preview(command.directory);
-        case 'backup.restore':{if(this.vault.status().busy)throw new Error('请先暂停保险库任务，再恢复备份');this.vault.lock();this.watcher.close();this.history.pause();try{const result=await this.backups.stage(command.token);clearTimeout(this.windowsTimer);return result;}catch(error){this.watcher.start();this.history.start();throw error;}}
+        case 'backup.restore':{if((await this.databaseLocation.status()).pending)throw Error('请先取消数据库迁移计划。');if(this.vault.status().busy)throw new Error('请先暂停保险库任务，再恢复备份');this.vault.lock();this.watcher.close();this.history.pause();try{const result=await this.backups.stage(command.token);clearTimeout(this.windowsTimer);return result;}catch(error){this.watcher.start();this.history.start();throw error;}}
         case 'backup.cancelRestore':{const result=await this.backups.cancel();this.watcher.start();this.history.start();this.scheduleWindowsSync();return result;}
         case 'backup.consumePreferences':return this.backups.consumePreferences();
         case 'backup.ackPreferences':return this.backups.acknowledgePreferences();
@@ -301,13 +329,22 @@ export class LibraryService {
     await this.cacheLocation.wait();this.cacheOperations++;try{const result=await this.dispatch(input);if(result&&typeof result==='object'&&'cachePath' in result&&typeof result.cachePath==='string'&&this.thumbnailCacheRoot)await rememberCache(this.db,this.thumbnailCacheRoot,result.cachePath);return result;}finally{this.cacheOperations--;}
   }
   private async dispatch(input:unknown):Promise<unknown>{
+    if((input as any)?.type==='tasks.retryThumbnail'||(input as any)?.type==='jobs.control'&&['resume','retry'].includes((input as any)?.action)){
+      const task=this.db.prepare("SELECT 1 FROM tasks WHERE id=? AND error_message='重复文件索引已合并，请重新发起此操作' AND json_extract(payload_json,'$.info.superseded')=1").get((input as any).id);
+      if(task)throw new Error('重复文件索引已合并，请重新发起此操作');
+    }
     if(String((input as any)?.type??'').startsWith('cache.')){
       const command=organizationCommandSchema.parse(input);
-      if(command.type==='cache.settings')return this.cacheLocation.settings();
+      if(command.type==='cache.settings')return this.cacheLocation.settings(true);
       if(command.type==='cache.setupPreview')return this.cacheLocation.initialPreview(command.directory,command.libraryPath);
       if(command.type==='cache.setup')return this.cacheLocation.configureInitial(command.directory,command.libraryPath);
-      if(command.type==='cache.movePreview')return this.cacheLocation.preview(command.directory);
-      if(command.type==='cache.move')return this.cacheLocation.start(command.token);
+      if(command.type==='cache.movePreview')return this.cacheLocation.preview(command.directory,command.requestId);
+      if(command.type==='cache.movePreviewStatus')return this.cacheLocation.previewStatus(command.requestId);
+      if(command.type==='cache.cancelMovePreview')return this.cacheLocation.cancelPreview(command.requestId);
+      if(command.type==='cache.move'){
+        if(this.vault.location.pending||this.vault.location.busy)throw new Error('请先完成或取消保险库目录迁移。');
+        return this.cacheLocation.start(command.token);
+      }
     }
     if((input as any)?.type==='jobs.control' || (input as any)?.type==='jobs.result'){
       const parsed=organizationCommandSchema.parse(input);
@@ -324,6 +361,7 @@ export class LibraryService {
       if(command.type==='imports.settings')return this.imports.settings();
       if(command.type==='imports.configure')return this.imports.configure(command.directory,command.skipPrompt);
       if(command.type==='imports.preview')return this.imports.preview(command.sources);
+      if(command.type==='imports.resolveRemoved')return this.imports.resolveRemoved(command.token,command.restore);
       if(command.type==='imports.conflicts')return this.imports.conflicts(command.token,command.directory);
       if(command.type==='imports.start')return this.imports.start(command.token,command.directory,command.remember,command.conflictPolicy,command.conflictToken);
     }
@@ -339,11 +377,12 @@ export class LibraryService {
 
     if(['tasks.historyPreview','tasks.clearHistory'].includes((input as any)?.type)){
       const command=organizationCommandSchema.parse(input),candidates=this.historyCandidates();
-      if(command.type==='tasks.historyPreview')return {completed:candidates.filter(task=>task.status==='completed').length,cancelled:candidates.filter(task=>task.status==='cancelled').length,failed:candidates.filter(task=>task.status==='failed').length,items:candidates.map(({id,status})=>({id,status}))};
+      if(command.type==='tasks.historyPreview')return {completed:candidates.filter(task=>task.status==='completed').length,cancelled:candidates.filter(task=>task.status==='cancelled').length,failed:candidates.filter(task=>task.status==='failed').length,pending:candidates.filter(task=>['queued','paused','pending'].includes(task.status)).length,items:candidates.map(({id,status})=>({id,status}))};
       if(command.type==='tasks.clearHistory'){
         const selected=command.taskIds?new Set(command.taskIds):null;
-        const ids=candidates.filter(task=>(command.includeFailed || task.status!=='failed') && (!selected || selected.has(task.id))).map(task=>task.id);
-        const removed=this.db.transaction(()=>this.db.prepare('DELETE FROM tasks WHERE id IN(SELECT value FROM json_each(?)) AND status IN(\'completed\',\'cancelled\',\'failed\')').run(JSON.stringify(ids)).changes)();
+        const isPending=(task:{status:string})=>['queued','paused','pending'].includes(task.status);
+        const ids=candidates.filter(task=>(command.includeFailed || task.status!=='failed')&&(command.includePending||!isPending(task))&&(!selected||selected.has(task.id))).map(task=>task.id);
+        const removed=this.db.transaction(()=>this.db.prepare('DELETE FROM tasks WHERE id IN(SELECT value FROM json_each(?)) AND status IN(\'completed\',\'cancelled\',\'failed\',\'queued\',\'paused\',\'pending\')').run(JSON.stringify(ids)).changes)();
         if(this.thumbnailBatch && ids.includes(this.thumbnailBatch.id))this.thumbnailBatch=undefined;
         this.notify();return {removed};
       }
@@ -359,7 +398,7 @@ export class LibraryService {
     if((input as any)?.type==='jobs.result'){const parsed=organizationCommandSchema.parse(input);if(parsed.type==='jobs.result'){const row=this.db.prepare("SELECT payload_json AS payload FROM tasks WHERE id=? AND kind='directory-rules'").get(parsed.id) as {payload:string}|undefined;if(row){const result=this.organization.jobs.result(parsed.id,parsed.limit,parsed.offset);const payload=JSON.parse(row.payload);const scan=payload.phase==='scan'?this.db.prepare('SELECT processed,total FROM tasks WHERE id=?').get(parsed.id+'-scan') as {processed:number;total:number}|undefined:undefined;return {...result,...(scan && result.status==='running'?scan:{}),active:this.directories.isActive(parsed.id),phase:payload.phase==='scan'?'扫描并应用目录规则':'整理已索引媒体'};}}}
     const organization = organizationCommandSchema.safeParse(input);
     if (organization.success) {
-      const result=await this.organization.handle(organization.data),type=organization.data.type;
+      const result=await this.organization.handle(organization.data,this.security.isLanRequest()),type=organization.data.type;
       if(type==='organization.configure')this.watcher.sync();
       // Reads must not wait for unrelated Windows file-attribute work. Mutations
       // already notify the background scheduler; these explicit privacy actions
@@ -431,12 +470,14 @@ export class LibraryService {
       case 'albums.list': return this.readAlbums();
       case 'albums.create': return createAlbum(this.db, command.name, command.description);
       case 'albums.update': updateAlbum(this.db, command.id, command); return getAlbum(this.db, command.id);
+      case 'albums.move': setAlbumParent(this.db,command.id,command.parentId);this.notify();return {ok:true};
       case 'albums.deletePreview': return albumDeletionPreview(this.db,command.id,command.deleteMedia);
       case 'albums.delete': {
         if(getAlbum(this.db,command.id)&&albumSubtree(this.db,command.id).some(row=>this.db.prepare('SELECT 1 FROM album_privacy WHERE album_id=? AND vault_group_id IS NOT NULL').get(row.id)))throw new Error('请先在保险库中移出加密相册，再删除此层级');
         if(command.deleteMedia&&!command.revision)throw new Error('请先确认相册及媒体删除范围');
         const result=this.db.transaction(()=>{
           const plan=albumDeletionPreview(this.db,command.id,command.deleteMedia);
+          if(!plan.total)return {ok:true,deletedIds:[],mediaIds:[],jobId:undefined};
           if(command.revision&&command.revision!==plan.revision)throw new Error(command.deleteMedia?'相册内容已变化，请重新确认':'相册层级已变化，请重新确认');
           const mediaIds=plan.mediaIds;
           if(mediaIds.length&&!this.organization.jobs.canStart())throw new Error('后台任务队列已满，最多排队 3 个任务');
@@ -458,11 +499,16 @@ export class LibraryService {
       case 'media.thumbnail': {
         if (!this.thumbnailCacheRoot) throw new Error('缩略图缓存目录未设置');
         const media=this.thumbnailMedia(command.id),key=this.thumbnailKey(command.id);
+        if(command.cachedOnly){
+          const cached=await getCachedThumbnail(media,this.thumbnailCacheRoot,{isCurrent:()=>this.thumbnailMediaExists(media)});
+          return cached&&this.thumbnailMediaExists(media)?{cached:true,...cached}:null;
+        }
         const existing=this.thumbnailLookups.get(key);if(existing)return existing;
         const failure=this.thumbnailFailures.get(key);if(!command.retry&&failure&&Date.now()-failure.at<30000)throw failure.error;
         this.thumbnailFailures.delete(key);
         // Lock before the first asynchronous disk check, across every UI size.
         const work=(async()=>{
+          await this.thumbnailColor(media);
           const cached=await diagnosticAsync('thumbnail-cache',()=>getCachedThumbnail(media,this.thumbnailCacheRoot!,{onPruned:file=>forgetCache(this.db,file),isCurrent:()=>this.thumbnailMediaExists(media)}));
           if(!this.thumbnailMediaExists(media))throw new Error('媒体已移除或更新，请刷新后重试');
           if(cached)return {taskId:null,cached:true,...cached};

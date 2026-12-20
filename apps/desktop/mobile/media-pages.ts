@@ -1,11 +1,11 @@
 /** Merge overlapping pages by indexed identity, including duplicates inside
  * the first page. The server offset tracks received rows, not visible cards. */
-export function mergeMediaPage<T extends {id:string}>(previous:readonly T[],incoming:readonly T[],reset=false):T[]{
- const result:T[]=[],positions=new Map<string,number>();
+export function mergeMediaPage<T extends {id:string;sourceKey?:string}>(previous:readonly T[],incoming:readonly T[],reset=false):T[]{
+ const result:T[]=[],positions=new Map<string,number>(),sources=new Map<string,number>();
  for(const item of [...(reset?[]:previous),...incoming]){
-  const position=positions.get(item.id);
-  if(position===undefined){positions.set(item.id,result.length);result.push(item);}
-  else result[position]=item;
+  const position=positions.get(item.id)??(item.sourceKey?sources.get(item.sourceKey):undefined);
+  if(position===undefined){positions.set(item.id,result.length);if(item.sourceKey)sources.set(item.sourceKey,result.length);result.push(item);}
+  else {const before=result[position]!;if(before.sourceKey&&before.sourceKey!==item.sourceKey&&sources.get(before.sourceKey)===position)sources.delete(before.sourceKey);positions.set(item.id,position);if(item.sourceKey)sources.set(item.sourceKey,position);result[position]={...item,id:before.id};}
  }
  return result;
 }

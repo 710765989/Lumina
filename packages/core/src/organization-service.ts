@@ -1,3 +1,5 @@
+import {gainMapMarker,imageColorInfo} from './hdr.js';
+import {photoPipeline} from './photo-decoder.js';
 import {mediaTagAssignments,tagFilterSql} from '@lumina/storage';
 import {mediaAlbumReferences,revealAlbumMedia} from '@lumina/storage';
 import {directoryHiddenSql,albumHiddenSql} from '@lumina/storage';
@@ -9,7 +11,7 @@ import {changeTagVisibility,tagHiddenSql} from '@lumina/storage';
 import {taskPage} from '@lumina/storage';
 import {MediaCacheCleanup,registerMediaCache} from './media-cache-cleanup.js';
 import path from 'node:path';
-import { stat, access, mkdir, rename, unlink, readFile } from 'node:fs/promises';
+import { stat, access, mkdir, rename, unlink, open } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import sharp from 'sharp';
@@ -23,7 +25,7 @@ import {StorageCacheManager} from './storage-cache.js';
 import { extractMetadata,needsGeographicOrganization } from './geography.js';
 import {geographyCleanupPreview,geographyCleanupSummary,cleanupGeographicCollections} from './geography-cleanup.js';
 import { scanDirectory, scanIsActive } from './index.js';
-import { runFfmpeg } from './thumbnail.js';
+import { runFfmpeg,probeVideoMetadata } from './thumbnail.js';
 import { albumCandidates } from '@lumina/storage';
 import { similarGroups } from './similarity.js';
 import { duplicateGroups, duplicateCleanup, validateDuplicateCleanup, similarCleanup, validateSimilarCleanup } from './duplicates.js';
@@ -34,6 +36,8 @@ export class OrganizationService {
   readonly storage:StorageCacheManager;
   readonly cacheCleanup:MediaCacheCleanup;
   readonly jobs: OrganizationJobs;
+  extraCacheBusy:(name:string)=>boolean=()=>false;
+  extraTaskActive:(id:string)=>boolean=()=>false;
   readonly hoverVideo=new HoverVideoPreviews();
   private cleanupAbort?:AbortController;
   private async validateWithAbort(action:(signal:AbortSignal)=>Promise<unknown>){const abort=new AbortController();this.cleanupAbort=abort;try{return await action(abort.signal);}finally{if(this.cleanupAbort===abort)this.cleanupAbort=undefined;}}
@@ -46,7 +50,7 @@ export class OrganizationService {
   isTaskActive(id:string){return this.jobs.isActive(id) || this.compatibility.isActive(id) || this.storage.isActive(id);}
   constructor(private db: LuminaDatabase, private cacheRoot?: string, private notify: () => void = () => {}, systemTrash?: (file: string) => Promise<void>,private visibilityAction?:(id:string,hidden:boolean,tagIds?:string[],syncOnly?:boolean,signal?:AbortSignal)=>Promise<unknown>,thumbnailBusy:(id:string)=>boolean=()=>false) {
     this.compatibility=new CompatibilityVideos(db,id=>this.filePath(id),notify);
-    this.storage=new StorageCacheManager(db,cacheRoot,notify,file=>{const thumb=/^(.+)-[a-f0-9]{16}\.jpg$/u.exec(file.name);return Boolean(thumb&&thumbnailBusy(thumb[1]!)) || file.name.startsWith('preview-')&&this.previews.has(file.name.slice(8).replace(/\.[^.]+$/u,'')) || this.compatibility.busy(file.name);});
+    this.storage=new StorageCacheManager(db,cacheRoot,notify,file=>{const thumb=/^(.+)-[a-f0-9]{16}\.jpg$/u.exec(file.name);return this.extraCacheBusy(file.name)||Boolean(thumb&&thumbnailBusy(thumb[1]!)) || file.name.startsWith('preview-')&&this.previews.has(file.name.slice(8).replace(/\.[^.]+$/u,'')) || this.compatibility.busy(file.name);});
     this.cacheCleanup=new MediaCacheCleanup(db,cacheRoot);
     this.recycle = new RecycleBin(db, systemTrash,media=>this.cacheCleanup.enqueue(media)); this.jobs = new OrganizationJobs(db, notify,async(id,options,signal)=>{
       const outcomes=await this.recycle.batch([id],async()=>{if(options.kind==='delete'){if(options.deleteMode==='software')await this.recycle.put(id,signal,Boolean(options.cleanup));else await this.recycle.purge(id,options.deleteMode,signal);}else if(options.kind==='restore')await this.recycle.restore(id,options.directory,signal);else if(options.kind==='purge')await this.recycle.purge(id,'permanent',signal);else {if(!this.visibilityAction)throw new Error('隐藏操作未配置');signal.throwIfAborted();await this.visibilityAction(id,options.hidden,options.unhideTags?.[id],options.syncOnly,signal);}},false,true);
@@ -54,7 +58,7 @@ export class OrganizationService {
     },()=>this.recycle.flushIndex());
   }
   setCacheRoot(root:string){this.cacheRoot=root;this.storage.setRoot(root);this.cacheCleanup.setRoot(root);}
-  async handle(command: OrganizationCommand): Promise<unknown> {
+  async handle(command: OrganizationCommand,fromMobile=false): Promise<unknown> {
     switch (command.type) {
       case 'smart.preview': return rulePreview(this.db, command.id, command.rule);
       case 'smart.save': { const saved = saveSmartAlbum(this.db, command); this.notify(); return saved; }
@@ -136,6 +140,7 @@ export class OrganizationService {
       case 'media.details': {
         const media = rawMedia(this.db, command.id); if (!media) throw new Error('媒体不存在');
         let detail = media.metadata;
+        if(media.kind==='video'&&detail.hdr===undefined)try{const color=await probeVideoMetadata(this.filePath(command.id));updateMetadata(this.db,media.id,color);detail={...detail,...color};}catch{}
         if (media.kind === 'photo' && !detail.width) {
           try { const extracted = await extractMetadata(this.filePath(command.id)); updateMetadata(this.db, media.id, extracted); detail = { ...detail, ...extracted }; } catch { /* Offline media retains saved metadata. */ }
         }
@@ -143,10 +148,37 @@ export class OrganizationService {
       }
       case 'media.animation': {
         const media=rawMedia(this.db,command.id);if(!media || media.kind!=='photo')return {animated:false};
-        if(media.metadata.animationVersion===3)return {animated:media.metadata.animated,format:media.metadata.format,frames:media.metadata.frames,width:media.metadata.width,height:media.metadata.height};
-        const bytes=await readFile(this.filePath(command.id));const metadata=await sharp(bytes,{failOn:'none'}).metadata();let frames=metadata.pages??1;
-        if(metadata.format==='png' && bytes.subarray(1,4).toString()==='PNG')for(let offset=8;offset+12<=bytes.length;){const length=bytes.readUInt32BE(offset);if(offset+length+12>bytes.length)break;if(bytes.toString('ascii',offset+4,offset+8)==='acTL' && length>=8){frames=bytes.readUInt32BE(offset+8);break;}offset+=length+12;}
-        const result={animated:frames>1 && ['gif','webp','png'].includes(metadata.format??''),format:metadata.format,frames,width:metadata.width,height:metadata.pageHeight??metadata.height};updateMetadata(this.db,command.id,{...result,animationVersion:3});return result;
+        const saved=media.metadata;
+        const jpeg=/\.jpe?g$/iu.test(media.absolutePath);
+        const container=/\.(?:avif|heic|heif)$/iu.test(media.absolutePath);
+        const color=container&&saved.hdr===undefined?await imageColorInfo(this.filePath(command.id)):{};
+        if(saved.animationVersion===3&&(!jpeg||typeof saved.gainMap==='boolean')){
+          if(Object.keys(color).length&&rawMedia(this.db,media.id)?.fingerprint===media.fingerprint)updateMetadata(this.db,media.id,color);
+          return {animated:saved.animated,format:saved.format,frames:saved.frames,width:saved.width,height:saved.height,hdr:saved.hdr,gainMap:saved.gainMap,colorTransfer:saved.colorTransfer,...color};
+        }
+        const file=this.filePath(command.id);
+        const metadata=await sharp(file,{failOn:'none'}).metadata();
+        let frames=metadata.pages??1;
+        if(metadata.format==='png'&&frames===1){
+          // Read only chunk headers and acTL. Skip large ancillary chunks by
+          // offset and stop at the first image-data chunk.
+          const handle=await open(file,'r');
+          try{
+            const header=Buffer.alloc(12);
+            for(let offset=8,n=0;n<1024;n++){
+              if((await handle.read(header,0,12,offset)).bytesRead!==12)break;
+              const length=header.readUInt32BE(0),name=header.toString('ascii',4,8);
+              if(name==='IDAT'||name==='IEND')break;
+              if(name==='acTL'&&length===8){frames=header.readUInt32BE(8);break;}
+              offset+=length+12;
+            }
+          }finally{await handle.close();}
+        }
+        const gainMap=metadata.format==='jpeg'&&gainMapMarker(metadata.xmp);
+        const result={animated:frames>1&&['gif','webp','png'].includes(metadata.format??''),format:metadata.format,frames,width:metadata.width,height:metadata.pageHeight??metadata.height,
+          gainMap,...metadata.format==='jpeg'?{hdr:gainMap}:color};
+        if(rawMedia(this.db,media.id)?.fingerprint===media.fingerprint)updateMetadata(this.db,command.id,{...result,animationVersion:3});
+        return {hdr:saved.hdr,colorTransfer:saved.colorTransfer,...result};
       }
       case 'media.tagSummary': return mediaTagAssignments(this.db,command.mediaIds);
       case 'media.delivery': {
@@ -164,10 +196,12 @@ export class OrganizationService {
       case 'media.previewPath': {
         const media=rawMedia(this.db,command.id);if(!media||media.kind!=='photo'||!this.cacheRoot)throw new Error('无法生成照片预览');
         // Small originals already fit the screen preview; full view reuses it.
+        if(media.metadata.hdr===undefined){const color=await imageColorInfo(this.filePath(media.id));updateMetadata(this.db,media.id,color);media.metadata={...media.metadata,...color};}
+        const hdrSuffix=media.metadata.hdr&&!media.metadata.gainMap?':sdr-v2':'';
         const width=Number(media.metadata.width),height=Number(media.metadata.height);
         const fullSize=command.fullSize&&!(width>0&&height>0&&Math.max(width,height)<=4096);
         const network=command.network&&!command.fullSize;
-        const key=createHash('sha256').update(network?`${media.id}:${media.fingerprint}:preview-network-v1:screen`:`${media.id}:${media.fingerprint}:preview-v1:${fullSize?'full':'screen'}`).digest('hex');
+        const key=createHash('sha256').update(network?`${media.id}:${media.fingerprint}:preview-network-v1:screen${hdrSuffix}`:`${media.id}:${media.fingerprint}:preview-v1:${fullSize?'full':'screen'}${hdrSuffix}`).digest('hex');
         const root=this.cacheRoot,target=path.join(root,`preview-${key}.${network?'webp':'png'}`);
         const valid=()=>this.db.open&&rawMedia(this.db,media.id)?.fingerprint===media.fingerprint;
         registerMediaCache(this.db,media.id,target);
@@ -194,11 +228,11 @@ export class OrganizationService {
             if(network){
               // Reuse a prepared PC screen preview when available; otherwise
               // decode the source once, without first producing a large PNG.
-              const pcKey=createHash('sha256').update(`${media.id}:${media.fingerprint}:preview-v1:screen`).digest('hex'),pcPreview=path.join(root,`preview-${pcKey}.png`);
+              const pcKey=createHash('sha256').update(`${media.id}:${media.fingerprint}:preview-v1:screen${hdrSuffix}`).digest('hex'),pcPreview=path.join(root,`preview-${pcKey}.png`);
               try{if((await stat(pcPreview)).size>0)source=pcPreview;}catch{}
             }
-            let pipeline=sharp(source).rotate();if(!fullSize)pipeline=pipeline.resize({width:network?2048:4096,height:network?2048:4096,fit:'inside',withoutEnlargement:true});
-            pipeline=pipeline.toColourspace('srgb');await (network?pipeline.webp({quality:88,effort:3}):pipeline.png()).toFile(temporary);
+            let pipeline=(await photoPipeline(source,{maxSize:fullSize?undefined:network?2048:4096})).rotate();if(!fullSize)pipeline=pipeline.resize({width:network?2048:4096,height:network?2048:4096,fit:'inside',withoutEnlargement:true});
+            pipeline=pipeline.toColourspace('srgb').withIccProfile('srgb');await (network?pipeline.webp({quality:88,effort:3}):pipeline.png()).toFile(temporary);
             if(!valid())throw new Error('媒体已移除或更新，未保留过期预览');
             await rename(temporary,target);
             if(!valid()){await unlink(target).catch(()=>{});throw new Error('媒体已移除或更新，未保留过期预览');}
@@ -241,7 +275,7 @@ export class OrganizationService {
           const actual=new Set(plan.mediaIds);if(plan.revision!==cleanup.revision || command.mediaIds?.length!==actual.size || command.mediaIds.some((id)=>!actual.has(id)))throw new Error('删除计划已变化，请重新预览');
           if(plan.emptyGroups && !cleanup.allowDeleteAll)throw new Error('包含整组删除，请先确认这些组将不保留任何文件');
           return this.jobs.start(command,{keepers:plan.groups.flatMap(group=>group.keep?[{keep:group.keep,removeIds:group.remove.map(row=>row.id)}]:[])});}
-        return this.jobs.start(command);
+        return this.jobs.start(command,fromMobile&&command.kind==='delete'&&command.deleteMode==='software'?{mobileRetry:0}:undefined);
       }
       case 'jobs.control': {
         const task = this.db.prepare('SELECT kind,payload_json AS payload FROM tasks WHERE id=?').get(command.id) as { kind: string; payload: string } | undefined;
@@ -270,7 +304,7 @@ export class OrganizationService {
       }
       case 'jobs.result': {
         const task=this.db.prepare('SELECT id,kind,status,processed,total,payload_json AS payloadJson,created_at AS createdAt,updated_at AS updatedAt FROM tasks WHERE id=?').get(command.id) as any;
-        if(task?.kind!=='scan'){const result=this.jobs.result(command.id,command.limit,command.offset);return task?.kind==='cache-cleanup'?{...result,active:this.storage.isActive(command.id)}:task?.kind==='video-preview'?{...result,active:this.compatibility.isActive(command.id)}:result;}
+        if(task?.kind!=='scan'){const result=this.jobs.result(command.id,command.limit,command.offset);return task?.kind==='share-preview'?{...result,active:this.extraTaskActive(command.id)}:task?.kind==='cache-cleanup'?{...result,active:this.storage.isActive(command.id)}:task?.kind==='video-preview'?{...result,active:this.compatibility.isActive(command.id)}:result;}
         const failures=Number((this.db.prepare('SELECT COUNT(*) AS count FROM job_items WHERE task_id=?').get(command.id) as {count:number}).count);
         const items=this.db.prepare('SELECT media_id AS id,file_path AS path,size_bytes AS sizeBytes,status,error FROM job_items WHERE task_id=? ORDER BY ordinal LIMIT ? OFFSET ?').all(command.id,command.limit,command.offset);
         return {...task,items,detailTotal:failures,counts:{completed:Math.max(0,task.processed-failures),failed:failures,pending:task.total-task.processed},active:scanIsActive(this.db,JSON.parse(task.payloadJson).root)};

@@ -36,13 +36,16 @@ it('clears only confirmed terminal task history and cascades its details without
  await command({type:'media.addTag',id:media[0].id,tagName:'清理历史保留标签'});const album=await command({type:'albums.create',name:'清理历史保留相册'});await command({type:'albums.addMedia',id:album.id,mediaIds:[media[0].id]});
  const thumbnail=await command({type:'media.thumbnail',id:media[0].id});const before=await readFile(thumbnail.cachePath);
  for(const status of ['completed','cancelled','failed','running','queued','paused']){db.prepare("INSERT INTO tasks(id,kind,status,total,payload_json) VALUES(?,'tags',?,1,'{}')").run('history-'+status,status);db.prepare('INSERT INTO job_items(task_id,media_id) VALUES(?,?)').run('history-'+status,media[0].id);}
- const preview=await command({type:'tasks.historyPreview'});expect(preview.completed).toBeGreaterThan(0);expect(preview.failed).toBe(1);expect(preview.items.some((row:any)=>row.id==='history-paused')).toBe(false);
+ db.prepare("INSERT INTO tasks(id,kind,status,total,payload_json) VALUES('paused-video-preview','video-preview','paused',1,?)").run(JSON.stringify({mediaId:media[0].id,fingerprint:media[0].fingerprint,checkpoint:{duration:10,offset:0,parts:[]}}));
+ const preview=await command({type:'tasks.historyPreview'});expect(preview.completed).toBeGreaterThan(0);expect(preview.failed).toBe(1);expect(preview.pending).toBe(3);expect(preview.items.some((row:any)=>row.id==='history-paused')).toBe(true);
  db.prepare("INSERT INTO tasks(id,kind,status,payload_json) VALUES('finished-after-preview','tags','completed','{}')").run();
  db.prepare("UPDATE tasks SET status='running' WHERE id='history-cancelled'").run();
  await command({type:'tasks.clearHistory',taskIds:preview.items.map((row:any)=>row.id)});
  expect(db.prepare("SELECT 1 FROM tasks WHERE id='history-completed'").get()).toBeUndefined();expect(db.prepare("SELECT 1 FROM job_items WHERE task_id='history-completed'").get()).toBeUndefined();
  for(const id of ['history-cancelled','history-failed','history-running','history-queued','history-paused','finished-after-preview'])expect(db.prepare('SELECT 1 FROM tasks WHERE id=?').get(id)).toBeTruthy();
  await command({type:'tasks.clearHistory',includeFailed:true});expect(db.prepare("SELECT 1 FROM tasks WHERE id='history-failed'").get()).toBeUndefined();
+ await command({type:'tasks.clearHistory',includePending:true,taskIds:preview.items.filter((row:any)=>['queued','paused','pending'].includes(row.status)).map((row:any)=>row.id)});
+ expect(db.prepare("SELECT 1 FROM tasks WHERE id IN('history-queued','history-paused','paused-video-preview')").all()).toHaveLength(0);
  expect(await readFile(thumbnail.cachePath)).toEqual(before);expect(await command({type:'media.list'})).toHaveLength(3);expect((await command({type:'media.tags',id:media[0].id}))[0].name).toBe('清理历史保留标签');expect(await command({type:'albums.media',id:album.id})).toHaveLength(1);
  expect((await command({type:'media.thumbnail',id:media[0].id})).cachePath).toBe(thumbnail.cachePath);
 });

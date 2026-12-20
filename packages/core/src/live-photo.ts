@@ -1,12 +1,14 @@
 import {photoLiveIdentifiers,videoLiveIdentifiers} from './live-photo-identifiers.js';
+import {androidLivePair} from './android-live-pair.js';
 import path from 'node:path';
 import {open} from 'node:fs/promises';
 import type {LuminaDatabase} from '@lumina/storage';
 import {rawMedia,queryRevision,noteLivePhotoChange} from '@lumina/storage';
-type Candidate={id:string;file:string;metadata:string};
+type Candidate={id:string;file:string;identifier:string};
+type VideoIndex={revision:number;byIdentifier:Map<string,Candidate[]>;unknown:Candidate[]};
 type Clip={absolutePath:string;offset:number;length:number;videoId?:string};
 export class LivePhotos{
- private directories=new Map<string,{revision:number;rows:Candidate[]}>();
+ private directories=new Map<string,VideoIndex>();
  private cache=new Map<string,{revision:number;clip:Clip|null}>();private pending=new Map<string,Promise<Clip|null>>();
  constructor(private db:LuminaDatabase,private authorize:(id:string)=>void){}
  async read(id:string){
@@ -31,15 +33,38 @@ export class LivePhotos{
    if(/MotionPhoto|MicroVideo|MotionPhoto_Data/u.test(text)){
     const size=Math.min(info.size,16*1024*1024),tail=Buffer.alloc(size);await input.read(tail,0,size,info.size-size);const mark=tail.indexOf('MotionPhoto_Data');if(mark>=0){const ftyp=tail.indexOf('ftyp',mark+15),at=ftyp-4;if(ftyp>mark&&at>=0&&tail.readUInt32BE(at)>=16&&tail.readUInt32BE(at)<=256)return {absolutePath:file,offset:info.size-size+at,length:size-at};}
    }
-   const directory=path.dirname(file),revision=queryRevision(this.db);let indexed=this.directories.get(directory);
-   if(indexed?.revision!==revision){const rows=this.db.prepare("SELECT id,absolute_path AS file,metadata_json AS metadata FROM media m LEFT JOIN media_details d ON d.media_id=m.id WHERE m.kind='video' AND NOT EXISTS(SELECT 1 FROM trash_entries t WHERE t.media_id=m.id) AND COALESCE(d.missing,0)=0 AND m.absolute_path LIKE ? ESCAPE char(92)").all((directory+path.sep).replace(/[\\%_]/gu,'\\$&')+'%') as Candidate[];indexed={revision,rows:rows.filter(row=>path.dirname(row.file).toLocaleLowerCase()===directory.toLocaleLowerCase())};this.directories.set(directory,indexed);if(this.directories.size>16)this.directories.delete(this.directories.keys().next().value!);}
-   const candidates=indexed.rows;
    const photoIds=photoLiveIdentifiers(head);
-   const viable=candidates.filter(row=>/\.(?:mov|mp4)$/iu.test(row.file)&&this.shortVideo(row.metadata));
+   if(!photoIds.size){
+    if(!/\.jpe?g$/iu.test(file))return null;
+    const pair=await androidLivePair(this.db,file,input);
+    return pair?{absolutePath:pair.video.file,offset:0,length:pair.video.bytes,videoId:pair.video.id}:null;
+   }
+   const directory=path.dirname(file),revision=queryRevision(this.db);
+   let indexed=this.directories.get(directory);
+   if(indexed?.revision!==revision){
+    const rows=this.db.prepare("SELECT id,absolute_path AS file,metadata_json AS metadata FROM media m LEFT JOIN media_details d ON d.media_id=m.id WHERE m.kind='video' AND NOT EXISTS(SELECT 1 FROM trash_entries t WHERE t.media_id=m.id) AND COALESCE(d.missing,0)=0 AND m.absolute_path LIKE ? ESCAPE char(92)").all((directory+path.sep).replace(/[\\%_]/gu,'\\$&')+'%') as {id:string;file:string;metadata:string}[];
+    indexed={revision,byIdentifier:new Map(),unknown:[]};
+    for(const row of rows){
+     if(!/\.(?:mov|mp4)$/iu.test(row.file)||path.dirname(row.file).toLocaleLowerCase()!==directory.toLocaleLowerCase())continue;
+     let metadata;
+     try{metadata=JSON.parse(row.metadata??'{}');}catch{continue;}
+     const duration=Number(metadata?.duration);
+     if(!(duration>0&&duration<=30))continue;
+     const identifier=String(metadata.livePhotoIdentifier??'').toLowerCase();
+     const candidate={id:row.id,file:row.file,identifier};
+     if(!identifier){indexed.unknown.push(candidate);continue;}
+     const list=indexed.byIdentifier.get(identifier)??[];
+     list.push(candidate);indexed.byIdentifier.set(identifier,list);
+    }
+    this.directories.set(directory,indexed);
+    if(this.directories.size>16)this.directories.delete(this.directories.keys().next().value!);
+   }
+   // The probe budget applies to unindexed video headers, never to known matches.
+   const known=[...photoIds].flatMap(id=>indexed.byIdentifier.get(id)??[]);
+   if(known.length>1)return null;
    const matched:Clip[]=[];
-   if(photoIds.size)for(const row of viable.slice(0,100)){
-    let metadataId='';try{metadataId=String(JSON.parse(row.metadata??'{}').livePhotoIdentifier??'').toLowerCase();}catch{}
-    if(metadataId&&!photoIds.has(metadataId))continue;
+   for(const row of [...known,...indexed.unknown.slice(0,100)]){
+    const metadataId=row.identifier;
     const video=await open(row.file,'r');try{const v=await video.stat(),size=Math.min(v.size,512*1024),first=Buffer.alloc(size),last=Buffer.alloc(size);await video.read(first,0,size,0);await video.read(last,0,size,v.size-size);
      const ids=videoLiveIdentifiers(Buffer.concat([first,last]));if(metadataId)ids.add(metadataId);
      if([...ids].some(id=>photoIds.has(id)))matched.push({absolutePath:row.file,offset:0,length:v.size,videoId:row.id});
@@ -49,6 +74,6 @@ export class LivePhotos{
    return matched.length===1?matched[0]!:null;
   }finally{await input.close();}
  }
- private shortVideo(metadata:string){try{const duration=Number(JSON.parse(metadata??'{}').duration);return duration>0&&duration<=30;}catch{return false;}}
+
  clear(){this.cache.clear();this.directories.clear();}
 }

@@ -1,4 +1,5 @@
 import {migrateLegacyTagPaths} from './legacy-tag-paths.js';
+import {migrateMediaPathAliases} from './media-path-migration.js';
 import {initializeTagPaths} from './tag-paths.js';
 import {initializeDirectoryVisibility} from './directory-visibility.js';
 import {initializeQueryRevision} from './query-revision.js';
@@ -12,7 +13,7 @@ import {migrateDirectoryTagTypes} from './directory-tag-migration.js';
 import {initializeM3Security} from './m3-security.js';
 import {initializeSecurity} from './security.js';
 
-export const schemaVersion = 23;
+export const schemaVersion = 26;
 
 const schema = `
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -113,8 +114,8 @@ CREATE VIRTUAL TABLE IF NOT EXISTS media_fts USING fts5(
 
 export type LuminaDatabase = Database.Database;
 
-export function openDatabase(filename: string): LuminaDatabase {
-  const db = new Database(filename);
+export function openDatabase(filename: string,fileMustExist=false): LuminaDatabase {
+  const db = new Database(filename,{fileMustExist});
   try {
   db.function('lumina_matches',{deterministic:true},(text,query)=>matchesSearch(String(text??''),String(query??''))?1:0);
   db.function('lumina_matches_locale',(text,query,language)=>matchesSearch(String(text??''),String(query??''),language==='en'?'en':language==='ja'?'ja':'zh-CN')?1:0);
@@ -270,7 +271,7 @@ export function openDatabase(filename: string): LuminaDatabase {
   db.exec('CREATE TABLE IF NOT EXISTS hidden_directories(root_id TEXT PRIMARY KEY REFERENCES library_roots(id) ON DELETE CASCADE)');
   initializeDirectoryVisibility(db);initializeSecurity(db);initializeM3Security(db);initializeAlbumPrivacy(db);initializeQueryRevision(db);
   if((previousVersion??0)<11)migrateDirectoryTagTypes(db);
-  db.transaction(()=>{if(previousVersion!==null&&previousVersion<23)migrateLegacyTagPaths(db);db.prepare('INSERT OR IGNORE INTO schema_migrations(version) VALUES (?)').run(schemaVersion);})();
+  db.transaction(()=>{if(previousVersion!==null&&previousVersion<23)migrateLegacyTagPaths(db);if(previousVersion===null||previousVersion<26)migrateMediaPathAliases(db);db.prepare('INSERT OR IGNORE INTO schema_migrations(version) VALUES (?)').run(schemaVersion);})();
   return db;
   } catch (error) { db.close(); throw error; }
 }
@@ -304,3 +305,4 @@ export * from './account-album-policy.js';
 export * from './tag-paths.js';
 
 export * from './legacy-tag-paths.js';
+export * from './media-path-identity.js';

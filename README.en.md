@@ -1,94 +1,86 @@
 # Lumina
 
-**Keep your folders. Find your photos. Browse them on your phone.**
+**Keep your files where they are. Browse, organize and find your photos in one place.** Lumina is a local photo and video manager for Windows. Add existing folders, then search by time, filename, format, tags and albums. A file can belong to multiple tags and albums without copying the original.
 
 [简体中文](README.md) · [English](README.en.md) · [日本語](README.ja.md)
 
+> GitHub release **2.4.28** uses database schema 26 and adds mobile organization, uploads and review, downloads and sharing, plus HDR and RAW/HEIF previews. See the [2.4.28 release notes](docs/release-2.4.28.md) and [roadmap](docs/光匣Lumina-版本开发计划与待办清单.md).
+
 <img src="apps/desktop/renderer/public/lumina-album-icon-256.png" width="80" alt="Lumina album icon">
 
-Lumina is a local photo and video manager for Windows. Add existing folders to browse, search, tag and organize their contents without moving the originals. No cloud account is required. Optional local accounts, an encrypted vault and phone viewing on your local network are included.
+[Download public release 2.4.28](https://github.com/710765989/Lumina/releases/tag/v2.4.28) · [User guide](docs/user-guide.md) · [Report an issue](https://github.com/710765989/Lumina/issues)
 
-**2.0.0 · Windows 10 / 11 x64 · Chinese, English and Japanese**
+## What does it help with?
 
-[Download](https://github.com/710765989/Lumina/releases/tag/v2.0.0) · [User guide (Chinese)](docs/user-guide.md) · [Report an issue](https://github.com/710765989/Lumina/issues)
-
-## Why use it?
-
-| Your problem | How Lumina helps |
+| Common problem | How Lumina helps |
 | --- | --- |
-| Photos are scattered across folders and drives | Browse them together by time, tags, names and formats while keeping originals in place |
-| One image fits several categories | Use multiple tags or album references without duplicating the original file |
-| You repeatedly collect the same kinds of images | Smart albums follow tag rules; directory rules can classify newly added files |
-| You want to clean up copies | Compare exact duplicates and visually similar images before deciding what to remove |
-| People share your PC | Enable local accounts with album access and separate permissions for hidden content |
-| Hiding sensitive media is insufficient | Encrypt originals and previews in a vault stored in a location you choose |
-| You want to view PC photos on a phone | Enable LAN viewing and sign in or pair; the phone reuses PC media caches |
+| Photos are scattered across drives and folders | Add existing folders and browse or search them together while keeping originals in place |
+| One photo fits several topics | Reference the same original from multiple tags or albums |
+| You repeatedly organize the same kinds of files | Smart albums follow tag conditions; directory rules can classify new files |
+| You are worried about deleting the wrong copy | Compare exact duplicates and visually similar items before deciding |
+| Several people use the same PC | Optional local accounts, album access scopes and granular permissions |
+| Hiding sensitive files is not enough | Encrypt originals and previews in a vault whose location you choose |
+| You want to browse PC photos on a phone | Enable LAN access and browse PC content according to account permissions |
 
-Everyday organization works offline. Phone viewing requires the PC to remain running and reachable. Lumina shows its Windows tray icon from startup: right-click to quit directly, or keep LAN access and tasks running while the window is hidden.
+Everyday organization works offline. LAN viewing requires the PC to be running and reachable. Version 2.4.28 also has an optional remote proxy entry, disabled by default, which requires your own domain and HTTPS proxy. Real-world public deployment and external security review are still pending. Lumina shows a Windows tray icon at startup and can keep LAN access and background tasks running while its window is hidden.
 
-## See it in action
+## Browse and search
 
-Four views, a timeline, thumbnail zoom and optional rearrangement animation:
+Use four gallery views, a timeline, thumbnail zoom and optional rearrangement animations.
 
-![Browsing and changing thumbnail size](docs/images/gallery-browsing.gif)
+![Browse and change thumbnail size](docs/images/gallery-browsing.gif)
 
-Hierarchical tags and combined search conditions help narrow a large collection. Chinese supports pinyin; Japanese supports kana and romaji; English matches names and aliases. The Japanese dictionary generates readings, not translations.
+Tags support hierarchies, multiple parent references and path search. Search Chinese tags by pinyin, Japanese by kana or romaji, and English by name or alias.
 
-![Searching with tags and filenames](docs/images/tag-search.gif)
+![Search with tags and filenames](docs/images/tag-search.gif)
 
-These compressed demos use an isolated sample library and do not represent performance on every device.
+The compressed GIFs use an isolated sample library. They do not represent performance or frame rate on every device.
 
 ## Get started
 
-1. Install Lumina, or fully extract the portable ZIP and run `Lumina.exe`.
-2. In General → Directory settings, add a media folder and confirm the cache location before the first scan.
-3. Try search, tags and albums. Adding a folder indexes existing files; importing copies files to the destination you confirm.
-4. For a phone, enable LAN viewing in General, select a network address and access scope, then open the displayed address on the same Wi-Fi.
-5. Prefer HTTPS. The phone's More page provides a certificate download and trust instructions. iOS also requires enabling full trust. Home-screen installation depends on the browser and OS.
+1. Download the installer from the public release page, or fully extract the portable package and run `Lumina.exe`.
+2. In **General → Directory settings**, add an existing media folder and confirm the cache location before its first scan.
+3. Adding a folder indexes its files without moving originals. **Import** copies files to the destination you confirm.
+4. For phone access, open **General → LAN viewing**, choose a network address and access scope, then visit the displayed address from the same network.
+5. HTTPS is recommended. The phone's **More** page provides a certificate download and setup instructions. iOS also requires full trust in system settings.
 
-The phone viewer supports photos, videos, common Live Photos, four views, original-image zoom, rotation, fullscreen and a filmstrip. Remembered sign-in and automatic login require trusted HTTPS; sign out or forget the account on shared devices. **Phone access is currently view-only: upload, editing, deletion, download and anonymous sharing are not available.**
+On your phone, you can edit, upload, review, download and share with a passphrase when your account has permission. Keep the PC running to use these features.
 
-## What is new in 2.0?
+## Version changes
 
-- Optional local login, display names, granular permissions and album access.
-- An encrypted vault, separate recovery codes, account rescue, audit records, organization backups and task archives.
-- LAN phone viewing, HTTPS setup, remembered phone login and background tray operation.
-- Common Apple/Android Live Photos, tag paths, batch tasks and cache improvements.
-- PC playback choices for unsupported videos: the default player, a generated compatible video, or another player you select. Selected detail text takes priority when copying.
+The previous release, 2.0.0, includes local accounts and album permissions, an encrypted vault, recovery codes and account rescue, audit records, LAN phone viewing, common Live Photos and PC video playback options. See the [2.0.0 release notes](docs/release-2.0.0.md).
 
-Historical local `3.x` builds used development numbering. **2.0.0** is the next public release after 1.0.1, with those improvements included. M3/M4 are milestones, not app version numbers. See [release notes (Chinese)](docs/release-2.0.0.md).
+Version 2.4.28 adds mobile editing and organization, original HDR previews and SDR compatibility previews, RAW/HEIF decoding, text watermarks and optional remote access through a proxy. It improves scanning, caching, the viewer and mobile navigation. Task history can now include pending and paused tasks when clearing records.
 
-## Downloads
+## Download public release 2.4.28
 
-From the [2.0.0 release](https://github.com/710765989/Lumina/releases/tag/v2.0.0):
+Choose a file from the [GitHub 2.4.28 release page](https://github.com/710765989/Lumina/releases/tag/v2.4.28):
 
 | File | Purpose |
 | --- | --- |
-| `Lumina-2.0.0-Setup-x64.exe` | Windows installer with location and language selection |
-| `Lumina-2.0.0-win-x64.zip` | Portable runtime; extract everything and run `Lumina.exe` |
-| `Lumina-2.0.0-source.zip` | Sanitized source for reading and building, not a runnable app |
+| `Lumina-2.4.28-Setup-x64.exe` | Windows installer with installation location and language selection |
+| `Lumina-2.4.28-win-x64.zip` | Portable runtime. Extract all files and run `Lumina.exe` |
+| `Lumina-2.4.28-source.zip` | Sanitized source for reading and building, not a runnable app |
 | `SHA256SUMS.txt` | SHA-256 checksums |
 
-Users do not need to install Node.js, Python or FFmpeg. English/Japanese shortcuts are named “Lumina”; the Chinese shortcut is “光匣 Lumina”. The installer is unsigned, so Windows may show an unknown publisher. Check the source and checksum:
+Normal use does not require separate Node.js, Python or FFmpeg installation. The installer is unsigned, so Windows may show an unknown publisher. Verify the download with PowerShell:
 
 ```powershell
-Get-FileHash .\Lumina-2.0.0-Setup-x64.exe -Algorithm SHA256
+Get-FileHash .\Lumina-2.4.28-Setup-x64.exe -Algorithm SHA256
 ```
 
-## Your files and security
+## Files, security and migration
 
-- Originals, the organization database and disposable media caches are different. Do not delete `lumina.db` or active `-wal/-shm` files as cache.
-- Hiding is not encryption. The vault encrypts originals and previews; ordinary caches are not encrypted. Corresponding plaintext media caches are cleared when media enters the vault. Encryption does not secure an already compromised, logged-in PC.
-- Account rescue and vault recovery use separate codes. An account rescue code alone cannot decrypt the vault. There is no default bypass password; losing both credentials and recovery material may mean losing access.
-- Organization backups exclude original media and vault ciphertext. Back those up separately. Copying the program folder does not migrate your data.
-- This release uses schema23 and creates a database copy before upgrading older schemas. Back up first; never open the upgraded database with an older app or run two versions against it.
-- Codec and manufacturer support varies. Some HEIF, RAW, videos and Live Photos may not decode. Use an external player or compatible video where available. LAN access is designed for a trusted network, not a hardened public internet deployment.
+- Originals, the database and media caches serve different purposes. The database stores indexing and organization data. Caches store thumbnails and previews. Do not delete `lumina.db` or active `-wal/-shm` files as cache.
+- Hiding controls visibility. The vault encrypts originals and previews. Ordinary caches are not encrypted. Vault recovery codes and account rescue codes are separate. Account rescue cannot decrypt the vault.
+- Organization backups exclude original media and vault ciphertext, which need separate backups. The database, media cache and vault each have their own locations and migration flows. Moving the entire user-data directory as one operation is still pending.
+- Version 2.4.28 uses schema 26, and 2.0.0 uses schema 23. Back up the database and exit the older app before upgrading. Use the newer app to open the upgraded database.
+- HEIF, RAW, video codecs and manufacturer-specific Live Photo formats depend on the actual files and decoders. LAN access is intended for trusted networks. The optional remote entry has not completed real-world deployment validation or external security review.
+- Uninstall normally keeps the user database. External caches remain, while caches inside the installation folder may be deleted with the app. Confirm actual paths in Settings and the [user guide](docs/user-guide.md).
 
-Cache and vault locations can be changed; migration of the entire user-data directory is still planned. Uninstall keeps the user database by default; external caches remain, while caches inside the installation directory may be removed with it. Check the actual paths and [guide](docs/user-guide.md).
+## Build from source
 
-## Build and roadmap
-
-Windows x64, Node.js 22.13+ and pnpm 11.25.0 are required. Native dependencies may require Python and Visual Studio C++ Build Tools.
+Windows x64, Node.js 22.13+ and pnpm 11.25.0 are required. Some native dependencies may also require Python and Visual Studio C++ Build Tools.
 
 ```powershell
 corepack enable
@@ -99,10 +91,10 @@ pnpm test
 pnpm --filter @lumina/desktop dev
 ```
 
-Use `pnpm --filter @lumina/desktop package:zip` or `package:installer`; output is under `apps/desktop/release/`. Building downloads dependencies. Published source excludes personal libraries, databases, caches, logs and credentials. No project-wide source license has been selected; source visibility is not an open-source license grant. See [third-party notices](THIRD_PARTY_NOTICES.md).
+`pnpm --filter @lumina/desktop package:zip` and `package:installer` create runtime packages. No project-wide source license has been selected. Public source visibility does not grant permission to use or redistribute it. Third-party licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-The M3 functional scope is complete; M4 provides LAN viewing. Phone writing/sharing, full data migration, a theme library, cloud sync and AI remain planned. Physical-device matrices, long runs with 100,000 real files, cross-machine recovery and external security review are still pending; a stable version number does not claim these are complete.
+Real Android/iOS, browser, network and large-upload matrices remain to be completed, along with long runs over 100,000 real media files, cross-machine recovery and external security review. M5 also has remaining public-access security validation, HDR device testing and manufacturer-format compatibility work. A release number does not claim these tests are complete.
 
 [Development status](docs/development-status.md) · [Roadmap](docs/光匣Lumina-版本开发计划与待办清单.md) · [Architecture](docs/architecture.md)
 
-When reporting an issue, include the version, OS and steps. Remove private paths, names, location data and credentials. Do not upload your real database or library.
+When reporting an issue, include the app version, OS and reproduction steps. Remove private paths, filenames, location data and credentials. Do not upload your real library or database.

@@ -1,21 +1,22 @@
 import {createLibraryChangeReader} from '@lumina/core';
-import {acquireCoreLease} from '@lumina/core';
+import {openLocatedDatabase} from '@lumina/core';
 import {startSecurityPipe} from '@lumina/core';
 import { createInterface } from 'node:readline';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
-import { getHealth, LibraryService,applyPendingRestore } from '@lumina/core';
-import { closeDatabase, openDatabase } from '@lumina/storage';
+import { getHealth, LibraryService } from '@lumina/core';
+import { closeDatabase } from '@lumina/storage';
 
 async function main(){
-const databasePath = process.env.LUMINA_DB_PATH ?? path.resolve('data/lumina.db');
+const databasePath = path.resolve(process.env.LUMINA_DB_PATH ?? 'data/lumina.db');
 mkdirSync(path.dirname(databasePath), { recursive: true });
-const releaseLease=acquireCoreLease(databasePath);process.once('exit',releaseLease);
-await applyPendingRestore(databasePath);
-const db = openDatabase(databasePath);
+const {db,release:releaseLease}=await openLocatedDatabase(databasePath,message=>{
+ if(process.argv.includes('--stdio'))process.stdout.write(JSON.stringify({event:'database-migration',message})+'\n');
+});process.once('exit',releaseLease);
 const readChange=createLibraryChangeReader(db);
 const hostPending = new Map<string, { resolve: () => void; reject: (error: Error) => void }>();
 const service = new LibraryService(db, path.join(path.dirname(databasePath), 'thumbnails'), {
+  profileDatabase:databasePath,
   diagnosticSink:item=>{if(process.argv.includes('--stdio'))process.stdout.write(`${JSON.stringify({event:'user4-diagnostic',item})}\n`);},
   mobileAssetRoot:process.env.LUMINA_MOBILE_ASSET_ROOT,
   defaultCacheRoot:process.env.LUMINA_DEFAULT_CACHE_DIR,
@@ -51,7 +52,7 @@ if (process.argv.includes('--stdio')) {
   });
   input.on('close', () => { service.close();void stopPipe();closeDatabase(db);releaseLease(); });
 } else {
-  console.log(JSON.stringify({ service: 'lumina-core', databasePath, health: getHealth(db) }, null, 2));
+  console.log(JSON.stringify({ service: 'lumina-core', databasePath:db.name, health: getHealth(db) }, null, 2));
   closeDatabase(db);releaseLease();
 }
 }

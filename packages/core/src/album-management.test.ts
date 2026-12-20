@@ -52,6 +52,7 @@ it('deletes only the actual album subtree, preserving independent albums, tags, 
  const remaining=await command({type:'albums.list'});expect(remaining.map((row:any)=>row.id).sort()).toEqual([independent.id,externalSmart.id].sort());expect(remaining.find((row:any)=>row.id===independent.id)).toMatchObject({manualCoverMediaId:'photo1',mediaCount:2});expect(await command({type:'albums.media',id:externalSmart.id})).toHaveLength(2);
  expect(db.prepare('SELECT * FROM media ORDER BY id').all()).toEqual(before);expect(await command({type:'media.tags',id:'photo0'})).toEqual(tagsBefore);expect(db.pragma('foreign_key_check')).toEqual([]);
  expect(await command({type:'albums.delete',id:folder.id})).toMatchObject({deletedIds:[]});
+ expect(await command({type:'albums.delete',id:folder.id,revision:plan.revision})).toMatchObject({deletedIds:[],mediaIds:[]});
 });
 
 it('can delete the media in an album through a software-trash job when explicitly requested',async()=>{

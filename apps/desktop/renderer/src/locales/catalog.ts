@@ -1,5 +1,22 @@
 // Bundled UI translations. Keys are source Chinese, {n} values are never translated.
 export const catalog: Record<string, readonly [string,string]> = {
+ "搜索相册名称…":["Search album names…","アルバム名を検索…"],
+ "搜索子相册名称…":["Search subalbum names…","子アルバム名を検索…"],
+ "搜索文件名…":["Search filenames…","ファイル名を検索…"],
+ "尝试更换文件名。":["Try another filename.","別のファイル名で検索してください。"],
+ "恢复已移除的媒体":["Restore removed media","除外したメディアを復元"],
+ "本批次有 {0} 项曾从图库移除。要从原位置重新添加吗？":["{0} items were removed from the library. Add them back from their original locations?","ライブラリから除外した項目が {0} 件あります。元の場所から再追加しますか？"],
+ "原位恢复只重新建立索引。原文件保留在原处，之前移除的标签和相册归属需要重新设置。":["Restoring rebuilds the index. Files stay in their original locations. Removed tags and album memberships must be added again.","復元ではインデックスを再作成します。ファイルは元の場所に残ります。削除されたタグやアルバムへの登録は再設定が必要です。"],
+ "跳过已移除项":["Skip removed items","除外した項目をスキップ"],
+ "原位恢复":["Restore in place","元の場所から復元"],
+ "正在处理已移除的媒体…":["Processing removed media…","除外したメディアを処理しています…"],
+ "已从原位置恢复 {0} 项媒体":["Restored {0} items from their original locations","{0} 件を元の場所から復元しました"],
+ "已恢复 {0} 项，{1} 项未恢复。请检查原文件及图库目录是否可用。":["Restored {0} items. Could not restore {1}. Check that the source files and library folders are available.","{0} 件を復元しました。{1} 件は復元できませんでした。元のファイルとライブラリフォルダーを確認してください。"],
+ "原文件会留在磁盘上，扫描会跳过这些文件。要恢复时，请手动导入原文件并选择「原位恢复」。":["The files stay on disk and scans skip them. Import the original files and choose Restore in place to add them back.","元のファイルはディスクに残り、スキャンではスキップされます。復元するには、元のファイルをインポートして「元の場所から復元」を選択してください。"],
+ "正在原位恢复，请等待完成":["Restoring files. Wait for it to finish.","ファイルを復元しています。完了までお待ちください。"],
+ "本次导入没有待恢复的媒体":["This import has no media to restore.","今回のインポートに復元対象はありません。"],
+ "请先处理本批次中曾从图库移除的媒体":["Review the previously removed media before importing.","インポートの前に、除外したメディアを確認してください。"],
+ "原文件已移走或不在已启用的图库目录内":["The source file was moved or is outside an enabled library folder.","元のファイルが移動したか、有効なライブラリフォルダーの外にあります。"],
  "使用 HTTPS 加密连接":["Use encrypted HTTPS connections", "HTTPS暗号化接続を使用"],
  "首次使用时，手机需要安装并信任本机证书。请先关闭服务再切换连接方式。":["On first use, install and trust this computer’s certificate on your phone. Stop the service before changing connection type.", "初回はスマートフォンにこのPCの証明書をインストールして信頼してください。接続方式を変更する前にサービスを停止してください。"],
  "手机 HTTPS 设置":["Phone HTTPS setup", "スマートフォンのHTTPS設定"],
@@ -1035,6 +1052,14 @@ export const catalog: Record<string, readonly [string,string]> = {
     "Current theme · Blue and white",
     "現在のテーマ · ブルー＆ホワイト"
   ],
+  "当前主题 · 黑色主题": [
+    "Current theme · Black",
+    "現在のテーマ · ブラック"
+  ],
+  "浅色": ["Light", "ライト"],
+  "黑色": ["Black", "ブラック"],
+  "Lumina Black": ["Lumina Black", "Lumina Black"],
+  "Lumina Light": ["Lumina Light", "Lumina Light"],
   "本地数据由当前 Windows 用户管理。": [
     "Local data is managed by the current Windows user.",
     "ローカルデータは現在のWindowsユーザーが管理します。"
@@ -1615,10 +1640,7 @@ export const catalog: Record<string, readonly [string,string]> = {
     "Duplicates and similar photos",
     "重複・類似写真の検出"
   ],
-  "按文件内容核验，删除只处理勾选项；代表项也可手动勾选。": [
-    "Verify file contents. Only checked files are deleted; representative items can also be selected manually.",
-    "内容を検証します。選択したファイルのみを削除します。代表ファイルも手動で選択できます。"
-  ],
+  "按文件内容核验，只删除勾选的文件。": ["Files are compared by content. Only checked files will be deleted.", "ファイルの内容を照合し、チェックしたファイルのみ削除します。"],
   "按视觉特征查找相近照片，需人工比较确认。视频暂不参与相似检测。": [
     "Find visually similar photos and compare them before deleting. Videos are not included.",
     "見た目が似ている写真を検出します。削除前に比較してご確認ください。動画は対象外です。"
@@ -1699,10 +1721,8 @@ export const catalog: Record<string, readonly [string,string]> = {
     "Select all",
     "すべて選択"
   ],
-  "全选包含代表项；有勾选时可清空勾选。删除整组全部文件前需要额外确认。": [
-    "Select all includes representatives. Click again to clear. Deleting an entire group requires additional confirmation.",
-    "すべて選択には代表ファイルも含まれます。再クリックで解除します。グループ全体の削除には追加の確認が必要です。"
-  ],
+  "全选会跳过每组的保留文件。仍可手动勾选保留文件，删除整组需额外确认。": ["Select all skips the file to keep in each group. You can still check it manually. Deleting an entire group requires confirmation.", "すべて選択では各グループで残すファイルを除外します。手動で選択できますが、グループ全体の削除には追加の確認が必要です。"],
+  "全选包含代表照片。删除整组需额外确认。": ["Select all includes the reference photo. Deleting an entire group requires confirmation.", "すべて選択には代表写真も含まれます。グループ全体の削除には追加の確認が必要です。"],
   "正在对比照片特征…": [
     "Comparing photo features…",
     "写真の特徴を比較中…"
@@ -1739,18 +1759,12 @@ export const catalog: Record<string, readonly [string,string]> = {
     "Compare",
     "比較"
   ],
-  "设为代表 {0}": [
-    "Set {0} as representative",
-    "{0} を代表に設定"
-  ],
-  "代表文件": [
-    "Representative file",
-    "代表ファイル"
-  ],
-  "设为代表": [
-    "Set as representative",
-    "代表に設定"
-  ],
+  "保留此项 {0}": ["Keep {0}", "{0} を残す"],
+  "保留文件 {0}": ["File to keep · {0}", "残すファイル · {0}"],
+  "保留文件": ["File to keep", "残すファイル"],
+  "保留此项": ["Keep this file", "これを残す"],
+  "当前文件": ["Current file", "現在のファイル"],
+  "左侧为保留文件 · 右侧": ["File to keep on the left · Right", "左は残すファイル · 右は"],
   "删除 {0}": [
     "Delete {0}",
     "{0} を削除"
@@ -3126,6 +3140,14 @@ export const catalog: Record<string, readonly [string,string]> = {
   "同时清理失败任务（": [
     "Also clear failed tasks (",
     "失敗したタスクも消去（"
+  ],
+  "同时清理待处理和已暂停任务（": [
+    "Also clear pending and paused tasks (",
+    "未処理・一時停止中のタスクも消去（"
+  ],
+  "此选项会清理当前未执行或已暂停的任务记录；正在运行和仍在队列中的任务会保留。不会删除媒体文件、缩略图、标签或相册，也不会撤销已完成操作。清理后的兼容视频任务以后仍可重新生成。": [
+    "This clears records for tasks that have not started or are paused. Running tasks and tasks still in the queue are kept. Media, thumbnails, tags, albums and completed work are unaffected. A cleared compatible-video task can be generated again later.",
+    "未実行または一時停止中のタスク記録を消去します。実行中またはキュー内のタスクは保持します。メディア、サムネイル、タグ、アルバム、完了済みの操作には影響しません。消去した互換動画タスクは後から再生成できます。"
   ],
   "本次将清理": [
     "This will clear",

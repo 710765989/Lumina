@@ -50,7 +50,12 @@ export function usePlayback(item:Media, items:Media[], source:PlaybackSource|und
   },[ids,index,ready,loaded,item]);
 
   async function goTo(target:number,step=1) {
-    if(pending.current || !ready)return;
+    if(pending.current)return;
+    if(!ready){
+      const next=loaded.get(ids[target]!);
+      if(next&&next.id!==item.id)onChange(next);
+      return;
+    }
     const generation=version.current;pending.current=true;setMoving(true);setError('');
     try {
       // A snapshot can outlive an external deletion. Skip unavailable IDs.
@@ -65,5 +70,5 @@ export function usePlayback(item:Media, items:Media[], source:PlaybackSource|und
     } catch(reason) {if(generation===version.current)setError(t("切换媒体失败：{0}", [userErrorMessage(reason)]));}
     finally {if(generation===version.current){pending.current=false;setMoving(false);}}
   }
-  return {ids,index,ready,moving,nearby,error,goTo,retry:()=>setRetry((value)=>value+1)};
+  return {ids,snapshotKey:key,loaded,index,ready,moving,nearby,error,goTo,retry:()=>setRetry((value)=>value+1)};
 }

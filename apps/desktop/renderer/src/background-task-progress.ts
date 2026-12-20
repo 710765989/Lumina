@@ -4,7 +4,7 @@ import {taskInformation} from './task-information';
 import {userErrorMessage} from './user-error';
 
 export type TaskNotice={id:string;text:string;status:'running'|'success'|'error'|'paused'|'cancelled'};
-const labels:Record<string,string>={'vault-move':'迁移保险库','cache-move':'移动缓存',import:'导入媒体','cache-cleanup':'清理缓存','directory-rules':'目录规则整理',thumbnail:'生成缩略图',tags:'编辑标签',delete:'删除',restore:'还原',purge:'清理回收站',visibility:'更新隐藏状态',export:'导出',duplicates:'重复检测',similar:'相似检测',geo:'地理整理',vault:'加密保险库',scan:'目录扫描','video-preview':'兼容视频预览'};
+const labels:Record<string,string>={'share-preview':'准备水印分享','vault-move':'迁移保险库','cache-move':'移动缓存',import:'导入媒体','cache-cleanup':'清理缓存','directory-rules':'目录规则整理',thumbnail:'生成缩略图',tags:'编辑标签',delete:'删除',restore:'还原',purge:'清理回收站',visibility:'更新隐藏状态',export:'导出',duplicates:'重复检测',similar:'相似检测',geo:'地理整理',vault:'加密保险库',scan:'目录扫描','video-preview':'兼容视频预览'};
 export function queuedTaskNotice(id:string,kind:string):TaskNotice{return {id,status:'running',text:`${t(labels[kind]??'任务')} · ${t('已加入处理队列')}`};}
 export function backgroundTaskProgress(job:any,kind:string):TaskNotice{
  const label=kind==='vault'?taskInformation({...job,kind}).title:t(labels[kind]??'任务'),base={id:job.id};

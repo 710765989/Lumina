@@ -6,6 +6,7 @@ import {randomUUID,createHash} from 'node:crypto';
 import {openDatabase,type LuminaDatabase,listMedia,searchMedia,searchMediaIds,searchPlaybackIds,createAlbum,albumMediaIds,createTag,removeMediaFromIndex,addLibraryRoot,clearMediaExclusions,queryRevision} from '@lumina/storage';
 import {scanDirectory} from './index.js';
 import {LivePhotos} from './live-photo.js';
+import {indexAndroidLivePairs} from './android-live-pair.js';
 import {LibraryService} from './service.js';
 import {AccountReader} from './account-reader.js';
 
@@ -23,6 +24,43 @@ it('pairs an Apple MOV only after matching the content identifier and returns th
 it('reads Android MicroVideoOffset as a byte slice without extracting plaintext files',async()=>{
  const header=Buffer.from(`<x:xmpmeta GCamera:MicroVideoOffset="${movie.length}"/>`),photo=await media('motion.jpg',Buffer.concat([header,movie]));
  expect(await live.read(photo.id)).toEqual({absolutePath:photo.file,offset:header.length,length:movie.length});
+});
+const tag=(id='1700000000123456ab8900000000')=>Buffer.from('vivo'+JSON.stringify({'com.android.camera.livephoto':id,version:2104})+'\0cameralbum!');
+it('detects an exported Android JPG/MP4 pair beyond the 2 MiB header and updates an existing gallery',async()=>{
+ const photo=await media('IMG_20000101_000000.JPG',Buffer.concat([Buffer.alloc(2*1024*1024+4),tag()]));
+ const clip=await media('IMG_20000101_000000.MP4',Buffer.concat([movie,tag(),Buffer.alloc(1600)]),'video',1.93);
+ expect(await live.read(photo.id)).toMatchObject({videoId:clip.id,absolutePath:clip.file,offset:0});
+ expect(searchMedia(db,'',{liveOnly:true}).map(row=>row.id)).toEqual([photo.id]);
+ expect(searchPlaybackIds(db,'',{})).toEqual([photo.id]);
+ expect(searchMedia(db,'',{collapseLive:true,kind:'video'}).map(row=>row.id)).toEqual([clip.id]);
+ denied.add(clip.id);await expect(live.read(photo.id)).rejects.toThrow('无权访问');
+});
+it('recognizes either half during incremental scans and invalidates a replaced sidecar',async()=>{
+ const photo=await media('动态.jpeg',tag()),clip=await media('动态.mp4',Buffer.concat([movie,tag()]),'video');
+ for(const files of [[photo.file],[clip.file],[photo.file,clip.file]]){
+  db.exec('DELETE FROM live_photo_cache');
+  await indexAndroidLivePairs(db,files,files.length===1,()=>true);
+  expect(searchPlaybackIds(db,'',{})).toEqual([photo.id]);
+ }
+ await writeFile(clip.file,Buffer.concat([movie,tag('1700000000123456ab8900000001')]));
+ db.prepare("UPDATE media SET fingerprint='new',modified_at_ms=? WHERE id=?").run((await stat(clip.file)).mtimeMs,clip.id);
+ await indexAndroidLivePairs(db,[clip.file],true,()=>true);
+ expect(await live.read(photo.id)).toBeNull();
+ expect(searchPlaybackIds(db,'',{})).toHaveLength(2);
+});
+it('keeps independent files for missing, conflicting, generic or ambiguous Android identifiers',async()=>{
+ const generic=Buffer.from('application/livePhoto-meta');
+ for(const [i,tail] of [generic,tag('1'),tag('0000000000000000000000000000'),tag('1700000000123456ab8900000001'),Buffer.concat([tag(),tag('1700000000123456ab8900000001')])].entries()){
+  const photo=await media(i+'.jpg',tag());await media(i+'.mp4',Buffer.concat([movie,tail]),'video');
+  expect(await live.read(photo.id)).toBeNull();
+ }
+ const photo=await media('same.jpg',tag());
+ await media('other.mp4',Buffer.concat([movie,tag()]),'video');
+ await media('nested/same.mp4',Buffer.concat([movie,tag()]),'video');
+ expect(await live.read(photo.id)).toBeNull();
+ await media('same.jpeg',tag());await media('same.mp4',Buffer.concat([movie,tag()]),'video');
+ expect(await live.read(photo.id)).toBeNull();
+ expect(searchMedia(db,'',{liveOnly:true})).toHaveLength(0);
 });
 it('reads Android container motion length regardless of attribute order or namespaces',async()=>{
  for(const attrs of [`Item:Semantic="MotionPhoto" Item:Length="${movie.length}"`,`Item:Length="${movie.length}" Item:Semantic="MotionPhoto"`]){const header=Buffer.from(`<Container:Item ${attrs}/>`),photo=await media(randomUUID()+'.jpg',Buffer.concat([header,movie]));expect(await live.read(photo.id)).toMatchObject({offset:header.length,length:movie.length});}
@@ -116,4 +154,18 @@ it('refreshes warmed owner/member filmstrips and Live Photo counts after reliabl
   expect(await service.handle(command)).toEqual([photo.id]);expect(reader.read(command).value).toEqual([photo.id]);expect((await service.handle({type:'media.filteredStats',query:'',liveOnly:true}) as any).total).toBe(1);expect(queryRevision(db)).toBe(before);
   const album=createAlbum(db,'verified-only');db.prepare('INSERT INTO album_media(album_id,media_id) VALUES(?,?)').run(album.id,photo.id);expect(albumMediaIds(db,album.id).sort()).toEqual([photo.id,video.id].sort());
  }finally{reader.close();service.close();}
+});
+
+it('finds indexed pairs beyond the header probe limit and refuses duplicate identifiers',async()=>{
+ const identifier=randomUUID(),photo=await media('many.jpg','content.identifier '+identifier);
+ const add=async(name:string,key:string)=>{
+  const video=await media(name,Buffer.from('content.identifier '+key),'video');
+  db.prepare('UPDATE media_details SET metadata_json=? WHERE media_id=?').run(JSON.stringify({duration:2,livePhotoIdentifier:key}),video.id);
+  return video;
+ };
+ for(let i=0;i<105;i++)await add('a-'+i+'.mov',randomUUID());
+ const match=await add('z.mov',identifier);
+ expect((await live.read(photo.id))?.videoId).toBe(match.id);
+ await add('z-copy.mov',identifier);live.clear();
+ expect(await live.read(photo.id)).toBeNull();
 });

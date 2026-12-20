@@ -8,7 +8,7 @@
 .home-view-toolbar { display: flex; flex: 0 0 auto; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
 .thumbnail-size { display: flex; align-items: center; gap: 10px; color: #8190a5; font-size: 12px; white-space: nowrap; }
 .thumbnail-size input { width: 118px; accent-color: #2b73df; cursor: pointer; }
-.view-select { min-height: 36px; padding: 6px 12px; border: 1px solid #dfe7f2; border-radius: 8px; color: #50617a; background: #fff; font: inherit; font-size: 13px; }
+.view-select { --select-inset: 12px; min-height: 36px; padding: 6px 12px; border: 1px solid #dfe7f2; border-radius: 8px; color: #50617a; background: #fff; font: inherit; font-size: 13px; }
 .home-view-toolbar .sort-control { height: 36px; border-radius: 8px; }
 .home-view-toolbar .sort-label { min-width: 126px; }
 .home-grid .media-card { display: flex; flex-direction: column; }
@@ -302,7 +302,7 @@ button[aria-busy=true]{cursor:progress}form[aria-busy=true] button[type=submit]{
 @keyframes filmstrip-preview-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}
 @media(prefers-reduced-motion:reduce){html:not([data-motion=on]) .filmstrip-hover-preview{animation:none}}
 
-.task-drawer-backdrop{position:fixed;inset:0;z-index:950;background:#13233b33;display:flex;justify-content:flex-end}.task-drawer{box-sizing:border-box;width:min(700px,calc(100vw - 24px));height:100dvh;overflow-y:auto;background:#f6f9ff;border-left:1px solid #dfe7f3;box-shadow:-8px 0 30px #182c4a22;padding:18px 20px;color:#40597a}.task-drawer-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;font-size:18px}.task-drawer .task-panel{padding:16px;background:#fff;border:1px solid #e2eaf5;border-radius:12px}.task-drawer .task-panel>.section-head{display:block}.task-drawer .section-head h3{display:none}.task-drawer .section-actions{display:flex;flex-wrap:wrap;gap:8px}.task-drawer .task-row{display:block}.task-drawer .task-row>.section-actions{margin-top:9px}.task-drawer .task-pagination{display:flex;flex-wrap:wrap;gap:8px}.task-loading{padding:12px 0;color:#7d91b1;font-size:12px}.task-loading>div{height:58px;margin-top:12px;border-radius:8px;background:#eef3fb}
+.task-drawer-backdrop{position:fixed;inset:var(--app-header-height,48px) 0 0;z-index:950;background:#13233b33;display:flex;justify-content:flex-end}.task-drawer{box-sizing:border-box;width:min(700px,calc(100vw - 24px));height:100%;overflow-y:auto;background:#f6f9ff;border-left:1px solid #dfe7f3;box-shadow:-8px 0 30px #182c4a22;padding:18px 20px;color:#40597a}.task-drawer-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;font-size:18px}.task-drawer .task-panel{padding:16px;background:#fff;border:1px solid #e2eaf5;border-radius:12px}.task-drawer .task-panel>.section-head{display:block}.task-drawer .section-head h3{display:none}.task-drawer .section-actions{display:flex;flex-wrap:wrap;gap:8px}.task-drawer .task-row{display:block}.task-drawer .task-row>.section-actions{margin-top:9px}.task-drawer .task-pagination{display:flex;flex-wrap:wrap;gap:8px}.task-loading{padding:12px 0;color:#7d91b1;font-size:12px}.task-loading>div{height:58px;margin-top:12px;border-radius:8px;background:#eef3fb}
 
 .task-row-controls{border:0;padding:0;margin:0;min-width:0}.task-row-controls:disabled{opacity:.7}
 
@@ -415,3 +415,32 @@ html[data-window-visible="false"] *,html[data-window-visible="false"] *::before,
 .window-close-dialog button:focus-visible{outline:2px solid #8eb6ef;outline-offset:3px;box-shadow:none}
 
 .lan-https-option .dialog-hint{margin:9px 0 0 25px}.lan-https-option>label>span,.lan-auto-start>label>span{min-width:0;line-height:1.6}
+
+.public-access{display:grid;gap:15px;min-width:0;font-size:13px}
+.public-access p{margin:0;line-height:1.7;overflow-wrap:anywhere}
+.public-access .public-line{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;min-width:0}
+.public-access .public-fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(130px,24%);gap:16px}
+.public-access .public-fields label{display:grid;gap:7px;min-width:0}
+.public-access input:not([type=checkbox]){box-sizing:border-box;min-width:0;width:100%;padding:9px 12px;border-radius:8px;border:1px solid #dce5f2;background:var(--surface,#fff);color:inherit;user-select:text}
+.public-access .public-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+.public-access .public-options label{display:flex;align-items:center;gap:8px;margin:0}
+.public-access .public-options input{margin:0;flex:none;width:15px;height:15px}
+.public-access .public-setup{display:grid;gap:10px;padding:16px;min-width:0;border-radius:10px;background:var(--surface-soft,#f4f8ff);border:1px solid #e2e9f4}
+.public-access code,.public-access .public-line span{overflow-wrap:anywhere;user-select:text}
+.public-access .public-actions{justify-content:flex-end}
+
+.media-viewer .viewer-head>strong{min-width:0}
+.media-viewer .viewer-tools{align-items:center;flex:none;white-space:nowrap}
+.viewer-hdr{display:inline-flex;align-items:center;font-size:11px;font-weight:600;letter-spacing:.04em;border-radius:6px;border:1px solid #577193;color:#cee2ff;background:#20334c;padding:4px 7px;margin-right:2px}
+.viewer-hdr-note{position:absolute;z-index:4;bottom:16px;left:50%;transform:translateX(-50%);border-radius:8px;padding:8px 14px;font-size:12px;background:#142137e0;color:#fff;pointer-events:none}
+@media(max-width:850px){.viewer-tools .viewer-hdr{display:none}.media-viewer .viewer-head{gap:8px}}
+
+.album-tag-field{display:grid;gap:9px;min-width:0}
+.album-tag-input-row{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0}
+.album-tag-input-row>.tag-input-wrap{flex:1 1 190px;min-width:0}
+.album-tag-input-row>.tag-input-wrap>input{width:100%;box-sizing:border-box}
+.album-tag-input-row>.ghost{flex:0 0 auto}
+.album-tag-field .dialog-tag{max-width:100%;line-height:1.4}
+.album-tag-field .dialog-tag-name{min-width:0;overflow-wrap:anywhere}
+.album-tag-field .dialog-tag button{width:21px;height:21px;flex:0 0 21px}
+.album-exclude-section[open] .album-tag-field{margin-top:10px}

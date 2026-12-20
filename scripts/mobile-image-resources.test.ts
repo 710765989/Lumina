@@ -1,6 +1,6 @@
 import {expect,it,vi} from 'vitest';
 import {ImageResources} from '../apps/desktop/mobile/image-resources';
-function acquire(pool:ImageResources,key:string){let release=()=>{};const ready=new Promise<string>((resolve,reject)=>{release=pool.acquire(key,{ready:resolve,error:()=>reject(Error('Image unavailable'))});});return {ready,release:()=>release()};}
+function acquire(pool:ImageResources,key:string,reuseThumbnail=false){let release=()=>{};const ready=new Promise<string>((resolve,reject)=>{release=pool.acquire(key,{ready:resolve,error:()=>reject(Error('Image unavailable'))},reuseThumbnail);});return {ready,release:()=>release()};}
 it('coalesces shared images and revalidates idle bytes without retransmission or a second object URL',async()=>{
  const fetcher=vi.fn(async()=>new Response('encoded-image',{headers:{ETag:'"v1"'}})),pool=new ImageResources(undefined,undefined,fetcher as typeof fetch);
  try{const all=Array.from({length:20},()=>acquire(pool,'/api/media/a/preview'));const urls=await Promise.all(all.map(value=>value.ready));expect(new Set(urls).size).toBe(1);expect(fetcher).toHaveBeenCalledTimes(1);all.forEach(value=>value.release());
@@ -23,4 +23,23 @@ it('restarts an aborted request when the same photo is immediately reopened',asy
  const fetcher=vi.fn(async(_url:unknown,options:any)=>{if(++calls===1){began();return new Promise<Response>((_resolve,reject)=>{options.signal.addEventListener('abort',()=>reject(Error('aborted')),{once:true});});}return new Response('image',{headers:{ETag:'"v1"'}});});
  const pool=new ImageResources(undefined,undefined,fetcher as typeof fetch);
  try{const first=acquire(pool,'/api/media/a/preview');await started;first.release();const next=acquire(pool,'/api/media/a/preview');expect(await next.ready).toMatch(/^blob:/);expect(fetcher).toHaveBeenCalledTimes(2);next.release();}finally{pool.clear();}
+});
+
+it('reuses already checked thumbnails on in-session navigation until the library changes',async()=>{
+ const fetcher=vi.fn(async()=>new Response('encoded-image',{headers:{ETag:'"v1"'}}));
+ const pool=new ImageResources(undefined,undefined,fetcher as typeof fetch);
+ try{
+  const first=acquire(pool,'/api/media/a/thumbnail',true),url=await first.ready;
+  first.release();
+  const revisited=acquire(pool,'/api/media/a/thumbnail',true);
+  expect(await revisited.ready).toBe(url);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  revisited.release();
+  pool.invalidateThumbnails();
+  fetcher.mockImplementation(async()=>new Response(null,{status:304}));
+  const updated=acquire(pool,'/api/media/a/thumbnail',true);
+  expect(await updated.ready).toBe(url);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  updated.release();
+ }finally{pool.clear();}
 });

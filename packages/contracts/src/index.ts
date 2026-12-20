@@ -57,6 +57,12 @@ export * from './library-change.js';
 export * from './user4-diagnostics.js';
 
 export * from './album-access.js';
+export * from './album-browser.js';
 
 export * from './tag-path.js';
 export * from './lan.js';
+
+export * from './lan-actions.js';
+
+export * from './watermark.js';
+export * from './public-access.js';

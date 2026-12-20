@@ -11,7 +11,7 @@ import {hashFile} from './file-operations.js';
 type Entry={source:string;relative:string;size:number;mtime:number};
 type ConflictPolicy='rename'|'skip'|'overwrite';
 type ExistingFile={size:number;mtime:number;ino:number};
-type Plan={entries:Entry[];directories:string[];expires:number;skipped:number;conflicts?:{token:string;directory:string;files:Record<string,ExistingFile>}};
+type Plan={entries:Entry[];directories:string[];sources:string[];expires:number;skipped:number;removed:Map<string,string>;resolving?:boolean;conflicts?:{token:string;directory:string;files:Record<string,ExistingFile>}};
 type Payload={options:{directory:string;sources:string[];conflictPolicy?:ConflictPolicy};info:{snapshotVersion:number;scopeCount:number};stage:string;conflicts?:Record<string,ExistingFile>};
 export const inside=(parent:string,child:string)=>{const rel=path.relative(parent,child);return !rel || rel!=='..'&&!rel.startsWith('..'+path.sep)&&!path.isAbsolute(rel);};
 const message=(error:unknown)=>error instanceof Error?error.message:String(error);
@@ -24,25 +24,80 @@ export class MediaImports {
  progress(id:string){const item=this.active.get(id);return item?{phase:item.phase,currentPath:item.currentPath}:{};}
  settings(){const row=this.db.prepare("SELECT value_json AS value FROM settings WHERE key='media-import'").get() as {value:string}|undefined;return {directory:'',skipPrompt:false,...(row?JSON.parse(row.value):{})} as {directory:string;skipPrompt:boolean};}
  async configure(directory:string,skipPrompt:boolean){if(directory.trim()){await this.validateDestination(directory);directory=path.resolve(directory.trim());}else if(skipPrompt)throw new Error('请先填写默认导入路径');this.db.prepare("INSERT INTO settings(key,value_json) VALUES('media-import',?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json").run(JSON.stringify({directory,skipPrompt}));this.notify();return this.settings();}
- private async validateDestination(directory:string){
+ async validateDestination(directory:string){
   if(!path.isAbsolute(directory.trim()))throw new Error('请填写完整的导入目录路径');const resolved=path.resolve(directory.trim());if(process.env.LUMINA_IMPORT_INBOX && inside(process.env.LUMINA_IMPORT_INBOX,resolved))throw new Error('不能导入到剪贴板暂存目录');
   if(this.cacheRoot && inside(path.resolve(this.cacheRoot),resolved))throw new Error('不能导入到缓存目录');
   for(let current=resolved;;current=path.dirname(current)){try{const info=await lstat(current);if(info.isSymbolicLink() || !info.isDirectory())throw new Error('导入路径必须是实际文件夹，不能经过目录链接');}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}if(path.dirname(current)===current)break;}
   if(listLibraryRoots(this.db).some(root=>!root.enabled&&inside(root.absolutePath,resolved)))throw new Error('目标目录所在图库已停用，请先启用或更换路径');
   return resolved;
  }
- async discard(token:string){const plan=this.plans.get(token);this.plans.delete(token);if(!plan||!process.env.LUMINA_IMPORT_INBOX)return {ok:true};for(const {source} of plan.entries){if(path.dirname(source)!==process.env.LUMINA_IMPORT_INBOX || !/^lumina-clipboard-[a-f0-9-]{36}\.png$/u.test(path.basename(source)))continue;if([...this.plans.values()].some(plan=>plan.entries.some(item=>item.source===source)))continue;if(this.db.prepare("SELECT 1 FROM tasks t,json_each(t.payload_json,'$.options.sources') s WHERE t.kind='import' AND t.status<>'completed' AND s.value=? LIMIT 1").get(source))continue;await unlink(source).catch(()=>{});}return {ok:true};}
+ async discard(token:string){const plan=this.plans.get(token);if(plan?.resolving)throw new Error('正在原位恢复，请等待完成');this.plans.delete(token);if(!plan||!process.env.LUMINA_IMPORT_INBOX)return {ok:true};for(const {source} of plan.entries){if(path.dirname(source)!==process.env.LUMINA_IMPORT_INBOX || !/^lumina-clipboard-[a-f0-9-]{36}\.png$/u.test(path.basename(source)))continue;if([...this.plans.values()].some(plan=>plan.entries.some(item=>item.source===source)))continue;if(this.db.prepare("SELECT 1 FROM tasks t,json_each(t.payload_json,'$.options.sources') s WHERE t.kind='import' AND t.status<>'completed' AND s.value=? LIMIT 1").get(source))continue;await unlink(source).catch(()=>{});}return {ok:true};}
  async preview(sources:string[]){
   const entries:Entry[]=[],directories:string[]=[],seen=new Set<string>();let skipped=0;
   const add=async(file:string,relative:string)=>{const info=await lstat(file);if(info.isSymbolicLink()){skipped++;return;}if(info.isDirectory()){if(/^(?:\.lumina-trash|\.lumina-(?:import|export)-)/u.test(path.basename(file))){skipped++;return;}for(const child of await readdir(file))await add(path.join(file,child),path.join(relative,child));}else if(info.isFile()){if(mediaKindFromPath(file)==='unknown'){skipped++;return;}const key=path.resolve(file).toLowerCase();if(seen.has(key))return;seen.add(key);entries.push({source:file,relative,size:info.size,mtime:info.mtimeMs});if(entries.length>100000)throw new Error('一次最多导入100000个媒体文件，请分批导入');if(entries.length%100===0)await new Promise<void>(resolve=>setImmediate(resolve));}};
   for(const value of [...new Set(sources)]){if(!path.isAbsolute(value))throw new Error('来源文件路径无效');const source=path.resolve(value),info=await lstat(source);if(info.isDirectory())directories.push(source);await add(source,path.basename(source));}
   if(!entries.length)throw new Error('所选内容没有可导入的照片或视频');
-  for(const [id,plan] of this.plans)if(plan.expires<Date.now())await this.discard(id);while(this.plans.size>=8)await this.discard(this.plans.keys().next().value!);
-  const token=randomUUID();this.plans.set(token,{entries,directories,expires:Date.now()+600000,skipped});
-  return {token,total:entries.length,sizeBytes:entries.reduce((sum,item)=>sum+item.size,0),skipped,sources: [...new Set(sources)],samples:entries.slice(0,5).map(item=>({name:path.basename(item.source),path:item.source}))};
+  for(const [id,plan] of this.plans)if(!plan.resolving&&plan.expires<Date.now())await this.discard(id);
+  if(this.plans.size>=8){const idle=[...this.plans].find(([,plan])=>!plan.resolving);if(!idle)throw new Error('正在原位恢复，请等待完成');await this.discard(idle[0]);}
+  const token=randomUUID(),removed=new Map<string,string>();
+  const match=this.db.prepare(`SELECT input.value AS source,e.absolute_path AS original
+    FROM json_each(?) input JOIN media_exclusions e ON e.absolute_path=input.value ${process.platform==='win32'?'COLLATE NOCASE':''}`);
+  for(let start=0;start<entries.length;start+=1000){
+   const rows=match.all(JSON.stringify(entries.slice(start,start+1000).map(entry=>entry.source))) as {source:string;original:string}[];
+   for(const row of rows)removed.set(row.source,row.original);
+  }
+  const plan={entries,directories,sources:[...new Set(sources)],expires:Date.now()+600000,skipped,removed};
+  this.plans.set(token,plan);
+  return this.summarize(token,plan);
  }
+
+ private summarize(token:string,plan:Plan){
+  const sample=(source:string)=>({name:path.basename(source),path:source});
+  return {token,total:plan.entries.length,sizeBytes:plan.entries.reduce((sum,item)=>sum+item.size,0),skipped:plan.skipped,sources:plan.sources,
+   samples:plan.entries.slice(0,5).map(item=>sample(item.source)),
+   removedCount:plan.removed.size,removedSamples:[...plan.removed.values()].slice(0,5).map(sample)};
+ }
+
+ async resolveRemoved(token:string,restore:boolean){
+  const plan=this.plans.get(token);
+  if(!plan||plan.expires<Date.now())throw new Error('导入预览已过期，请重新选择文件');
+  if(plan.resolving)throw new Error('正在原位恢复，请等待完成');
+  if(!plan.removed.size)throw new Error('本次导入没有待恢复的媒体');
+  plan.resolving=true;
+  try{
+   const originals=[...new Set(plan.removed.values())];
+   let restored=0;
+   if(restore){
+    const roots=listLibraryRoots(this.db).sort((a,b)=>b.absolutePath.length-a.absolutePath.length);
+    const groups=new Map<(typeof roots)[number],string[]>();
+    for(const file of originals){
+     const root=roots.find(root=>inside(root.absolutePath,file));
+     if(!root?.enabled)continue;
+     const files=groups.get(root)??[];
+     files.push(file);groups.set(root,files);
+    }
+    for(const [root,files] of groups){
+     if(this.closed)break;
+     try{
+      const result=await scanDirectory(this.db,root.absolutePath,{rootId:root.id,changedPaths:files,restoreExcluded:true,notify:this.notify,continueIf:()=>!this.closed});
+      restored+=result.media.length;
+     }catch(error){
+      if(groups.size===1&&originals.length===files.length)throw error;
+     }
+    }
+   }
+   plan.entries=plan.entries.filter(entry=>!plan.removed.has(entry.source));
+   plan.removed.clear();delete plan.conflicts;
+   plan.expires=Date.now()+600000;
+   if(!plan.entries.length)this.plans.delete(token);
+   return {restored,failed:restore?originals.length-restored:0,preview:plan.entries.length?this.summarize(token,plan):null};
+  }finally{plan.resolving=false;}
+ }
+
  async conflicts(token:string,directory:string){
-  const plan=this.plans.get(token);if(!plan||plan.expires<Date.now())throw new Error('导入预览已过期，请重新选择文件');const target=await this.validateDestination(directory);
+  const plan=this.plans.get(token);if(!plan||plan.expires<Date.now())throw new Error('导入预览已过期，请重新选择文件');
+  if(plan.removed.size||plan.resolving)throw new Error('请先处理本批次中曾从图库移除的媒体');
+  const target=await this.validateDestination(directory);
   if(plan.directories.some(source=>inside(source,target)) || plan.entries.some(item=>path.resolve(item.source).toLowerCase()===path.join(target,item.relative).toLowerCase()))throw new Error('导入目标不能与来源相同或位于来源文件夹内部');
   const files:Record<string,ExistingFile>={},samples:string[]=[],parents=new Set<string>();let count=0;
   for(const item of plan.entries){const output=path.join(target,item.relative),parent=path.dirname(output);if(!parents.has(parent)){await this.validateDestination(parent);parents.add(parent);}try{const current=await lstat(output);if(current.isSymbolicLink()||!current.isFile())throw new Error(`同名位置不是普通文件，无法覆盖：${output}`);files[output]={size:current.size,mtime:current.mtimeMs,ino:current.ino};count++;if(samples.length<5)samples.push(item.relative);}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}}
@@ -50,6 +105,7 @@ export class MediaImports {
  }
  async start(token:string,directory:string,remember:boolean,conflictPolicy:ConflictPolicy='rename',conflictToken?:string){
   const plan=this.plans.get(token);if(!plan || plan.expires<Date.now())throw new Error('导入预览已过期，请重新选择文件');
+  if(plan.removed.size||plan.resolving)throw new Error('请先处理本批次中曾从图库移除的媒体');
   const target=await this.validateDestination(directory);
   const confirmation=plan.conflicts;if(conflictPolicy==='overwrite'&&(!conflictToken||confirmation?.token!==conflictToken||confirmation.directory!==target))throw new Error('覆盖前请重新检查同名文件并确认');
   if(plan.directories.some(source=>inside(source,target)) || plan.entries.some(item=>path.resolve(item.source).toLowerCase()===path.join(target,item.relative).toLowerCase()))throw new Error('导入目标不能与来源相同或位于来源文件夹内部');

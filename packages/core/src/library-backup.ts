@@ -29,6 +29,7 @@ function validatePreferences(value:unknown):asserts value is Record<string,strin
 export class LibraryBackups{
  private busy=false;private plans=new Map<string,{directory:string;hash:string;at:number}>();
  locked=false;
+ get inProgress(){return this.busy;}
  constructor(private db:LuminaDatabase,private canRestore:()=>boolean,private notify:()=>void){}
  async status(){const database=databaseFilename(this.db),last=this.db.prepare("SELECT value_json AS value FROM settings WHERE key='backup-last'").get() as {value:string}|undefined;return {busy:this.busy,pending:database?existsSync(backupPaths(database).plan):false,last:last?JSON.parse(last.value):null,lastRestore:database&&existsSync(backupPaths(database).result)?await readJson(backupPaths(database).result):null,databasePath:database,vaultConfigured:Boolean(this.db.prepare("SELECT 1 FROM settings WHERE key='security-vault'").get())};}
  async create(directory:string,preferences:Record<string,string>){

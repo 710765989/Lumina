@@ -100,6 +100,12 @@ importers:
 
   packages/core:
     dependencies:
+      libraw-wasm:
+        specifier: 1.6.0
+        version: 1.6.0
+      libheif-js:
+        specifier: 1.23.7
+        version: 1.23.7
       node-forge:
         specifier: 1.4.4
         version: 1.4.4
@@ -135,6 +141,13 @@ importers:
         version: 11.10.0
 
 packages:
+
+  libraw-wasm@1.6.0:
+    resolution: {integrity: sha512-VfvWq2XGGkc07wexymRLn1H82j6smmC1LAbVl41vnW2Z5RrEPLN+YHi1Hmga2TbxxrY4rOjmTwHwSyTZmypE1g==}
+
+  libheif-js@1.23.7:
+    resolution: {integrity: sha512-jX25Uc3WYfIG3w3FJAMOIsW+H1mbnjcTA9S0E+a272o4WKQNgUBXMhWpPFijvwzHU2D0nKVuNx0zJY4qYk0dwg==}
+    engines: {node: ">=8.0.0"}
 
   node-forge@1.4.4:
     resolution: {integrity: sha512-T6VRRpF3+czIGcXW/LOeoD7Ej28d8CF1UMEAbJyJRUtYMvyXAgxUPW2kbUibumvV9LiUQAznJOFyeYclzSJMMg==}
@@ -2851,6 +2864,10 @@ packages:
     resolution: {integrity: sha512-+J9RrgTKOmlxFSDHo0pI1xM6BLVUv+o0ZT9ANtCxGkjIVCCUdx9alUF8Gm+dGLKbkkkidWIHFDZHDMpfITt4+w==}
 
 snapshots:
+
+  libraw-wasm@1.6.0: {}
+
+  libheif-js@1.23.7: {}
 
   node-forge@1.4.4: {}
 

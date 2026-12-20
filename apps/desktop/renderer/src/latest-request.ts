@@ -11,3 +11,16 @@ export function timelinePosition(months:{month:string;count:number}[],anchor:str
  const [year,month]=anchor.split('-').map(Number);
  return {start,total,bounds:sort==='asc'?{timeFromMs:new Date(year!,month!-1,1).getTime()}:{timeBeforeMs:new Date(year!,month!,1).getTime()}};
 }
+
+// Starting from a nearby month keeps the offset local to that month and preserves
+// the same ID order for media sharing a timestamp.
+export function timelineWindowStart(months:{month:string;count:number}[],start:number,sort:'asc'|'desc'){
+ let monthStart=0;
+ for(const row of months){
+  if(start<monthStart+row.count){
+   return {offset:start-monthStart,bounds:timelinePosition(months,row.month,sort).bounds};
+  }
+  monthStart+=row.count;
+ }
+ return {offset:start,bounds:{}};
+}

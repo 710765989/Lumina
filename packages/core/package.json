@@ -1,6 +1,6 @@
 {
   "name": "@lumina/core",
-  "version": "2.0.0",
+  "version": "2.4.28",
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
@@ -13,6 +13,8 @@
     "sharp": "^0.33.5",
     "kuromoji": "0.1.2",
     "hash-wasm": "4.12.0",
-    "node-forge": "1.4.4"
+    "node-forge": "1.4.4",
+    "libraw-wasm": "1.6.0",
+    "libheif-js": "1.23.7"
   }
 }

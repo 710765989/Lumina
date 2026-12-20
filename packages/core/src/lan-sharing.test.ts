@@ -7,11 +7,12 @@ import {request as httpRequest} from 'node:http';
 import sharp from 'sharp';
 import {addMediaToAlbum,createAlbum,createTag,setMediaTags,hideMedia,openDatabase,type LuminaDatabase} from '@lumina/storage';
 import {appVersion,rolePresets,type LanStatus} from '@lumina/contracts';
+import {probeVideoMetadata,runFfmpeg} from './thumbnail.js';
 import {LibraryService} from './service.js';
 import {privateIPv4,byteRange} from './lan-sharing.js';
 let root:string,db:LuminaDatabase,service:LibraryService,url:string,admin:string;
 const command=(input:unknown)=>service.handle(input) as Promise<any>;
-const request=(route:string,options:RequestInit={},cookie='')=>fetch(url+route,{...options,headers:{...options.method==='POST'?{Origin:url,'Content-Type':'application/json'}:{},...cookie?{Cookie:cookie}:{},...options.headers}});
+const request=(route:string,options:RequestInit={},cookie='')=>fetch(url+route,{...options,headers:{...['POST','PATCH'].includes(options.method??'')?{Origin:url,'Content-Type':'application/json'}:{},...cookie?{Cookie:cookie}:{},...options.headers}});
 async function pair(accountId=admin){const state=await command({type:'lan.pair',accountId}) as LanStatus;const response=await request('/api/pair',{method:'POST',body:JSON.stringify({code:state.pairing!.code,name:'隔离手机'})});expect(response.status).toBe(200);return response.headers.get('set-cookie')!.split(';')[0]!;}
 beforeEach(async()=>{
  root=await mkdtemp(path.join(os.tmpdir(),'lumina-lan-'));const assets=path.join(root,'mobile');await mkdir(assets);await writeFile(path.join(assets,'index.html'),'<html>Lumina mobile</html>');await writeFile(path.join(assets,'app.js'),'console.log("mobile")');
@@ -19,7 +20,7 @@ beforeEach(async()=>{
  const bytes=await sharp({create:{width:64,height:48,channels:3,background:'#4b7aba'}}).jpeg().toBuffer();
  for(let i=1;i<=4;i++){const file=path.join(root,`photo-${i}.jpg`);await writeFile(file,bytes);db.prepare("INSERT INTO media(id,absolute_path,file_name,kind,size_bytes,modified_at_ms,fingerprint) VALUES(?,?,?,'photo',?,? ,?)").run('m'+i,file,path.basename(file),bytes.length,i,'fp'+i);}
  admin=(await command({type:'security.setup',username:'admin',password:'test-password-123'})).user.id;
- url=(await service.lan.start('127.0.0.1',0)).url!;
+ for(let attempt=0;attempt<10;attempt++){url=(await service.lan.start('127.0.0.1',0)).url!;try{await request('/');break;}catch(error){if((error as any).cause?.message!=='bad port')throw error;service.lan.close();if(attempt===9)throw error;}}
 });
 afterEach(async()=>{service.close();if(db.open)db.close();await rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:100});});
 it('pairs once using an HttpOnly session without changing desktop login, and redacts filesystem data',async()=>{
@@ -27,6 +28,15 @@ it('pairs once using an HttpOnly session without changing desktop login, and red
  expect((await command({type:'lan.status'})).pairing).toBeNull();expect((await command({type:'security.status'})).user.id).toBe(admin);
  const result=await request('/api/media',{},cookie),body=await result.json();expect(body.items).toHaveLength(4);expect(body.items[0]).toMatchObject({id:'m4',name:'photo-4.jpg'});expect(JSON.stringify(body)).not.toContain(root);expect(JSON.stringify(body)).not.toMatch(/fingerprint|absolutePath|metadata|windowsHidden/);
  const stale=await request('/api/pair',{method:'POST',body:JSON.stringify({code:'000000'})});expect(stale.status).toBe(401);expect(result.headers.get('cache-control')).toBe('no-store');
+});
+it('lets an authenticated phone view and rename its own device label',async()=>{
+ const cookie=await pair(),before=await (await request('/api/session',{},cookie)).json();
+ expect(before.deviceName).toBe('隔离手机');
+ const renamed=await request('/api/session',{method:'PATCH',body:JSON.stringify({deviceName:'家庭平板'})},cookie);
+ expect(renamed.status).toBe(200);expect(await renamed.json()).toEqual({deviceName:'家庭平板'});
+ const current=await request('/api/session',{},cookie);expect(await current.json()).toMatchObject({deviceName:'家庭平板'});
+ expect((await command({type:'lan.status'})).devices[0].name).toBe('家庭平板');
+ expect((await request('/api/session',{method:'PATCH',body:JSON.stringify({deviceName:' '})},cookie)).status).toBe(400);
 });
 it('checks connectivity without login, media reads or task generation and preserves origin checks',async()=>{
  const before=db.prepare('SELECT COUNT(*) AS n FROM tasks').get();
@@ -54,6 +64,23 @@ it('streams paired and embedded Live Photos with slice-relative ranges and hides
  for(const id of ['m1','m2']){expect(await (await request(`/api/media/${id}/live-info`,{},cookie)).json()).toEqual(id==='m1'?{live:true,companionId:'live-video'}:{live:true});const range=await request(`/api/media/${id}/live`,{headers:{Range:'bytes=4-11'}},cookie);expect(range.status).toBe(206);expect(range.headers.get('content-type')).toBe('video/mp4');expect(range.headers.get('content-range')).toBe(`bytes 4-11/${movie.length}`);expect(Buffer.from(await range.arrayBuffer())).toEqual(movie.subarray(4,12));const full=await request(`/api/media/${id}/live`,{},cookie);expect(Buffer.from(await full.arrayBuffer())).toEqual(movie);}
  hideMedia(db,'live-video');expect(await (await request('/api/media/m1/live-info',{},cookie)).json()).toEqual({live:false});expect((await request('/api/media/m1/live',{},cookie)).status).toBe(404);
  hideMedia(db,'m2');expect((await request('/api/media/m2/live',{},cookie)).status).toBe(404);
+});
+it('streams a tail-identified JPG/MP4 pair on mobile and rechecks companion visibility',async()=>{
+ const tag=Buffer.from('vivo{"com.android.camera.livephoto":"1700000000123456ab8900000000"}');
+ const photo=path.join(root,'photo-1.jpg'),video=path.join(root,'photo-1.mp4');
+ await writeFile(photo,Buffer.concat([Buffer.alloc(2100000),tag]));
+ await writeFile(video,Buffer.concat([Buffer.from('0000ftypmp42'),tag]));
+ const p=await stat(photo),v=await stat(video);
+ db.prepare("UPDATE media SET size_bytes=?,modified_at_ms=? WHERE id='m1'").run(p.size,p.mtimeMs);
+ db.prepare("INSERT INTO media(id,absolute_path,file_name,kind,size_bytes,modified_at_ms,fingerprint) VALUES('sidecar',?,'photo-1.mp4','video',?,?,'android')").run(video,v.size,v.mtimeMs);
+ db.prepare("INSERT INTO media_details(media_id,metadata_json) VALUES('sidecar',?)").run(JSON.stringify({duration:1.93}));
+ const cookie=await pair(),info=async()=> (await request('/api/media/m1/live-info',{},cookie)).json();
+ expect(await info()).toEqual({live:true,companionId:'sidecar'});
+ const clip=await request('/api/media/m1/live',{headers:{Range:'bytes=4-11'}},cookie);
+ expect(clip.status).toBe(206);expect(await clip.text()).toBe('ftypmp42');
+ expect((await (await request('/api/media',{},cookie)).json()).items.map((item:any)=>item.id)).not.toContain('sidecar');
+ hideMedia(db,'sidecar');expect(await info()).toEqual({live:false});
+ expect((await request('/api/media/m1/live',{},cookie)).status).toBe(404);
 });
 it('collapses a paired clip before paging only if its photo belongs to the same allowed search scope',async()=>{
  const file=path.join(root,'photo-1.mov');db.prepare("INSERT INTO media(id,absolute_path,file_name,kind,size_bytes,modified_at_ms,fingerprint) VALUES('live-video',?,'photo-1.mov','video',100,20,'lv')").run(file);db.prepare("INSERT INTO media_details(media_id,metadata_json) VALUES('live-video','{\"duration\":3}')").run();
@@ -123,7 +150,7 @@ it('blocks foreign origins, forged hosts, arbitrary commands, traversal and unbo
  expect((await request('/api/logout',{method:'POST',headers:{Origin:'http://attacker.test'}},cookie)).status).toBe(403);
  for(const route of ['/api/media?includeHidden=true','/api/media?offset=-1','/api/media?offset=10000001','/api/media?tagPath=invalid'])expect((await request(route,{},cookie)).status).toBe(400);
  expect((await request('/api/command',{method:'POST',body:JSON.stringify({type:'media.remove',id:'m1'})},cookie)).status).toBe(405);
- expect((await request('/library.db',{},cookie)).status).toBe(404);expect((await request('/api/media/m1/original',{},cookie)).status).toBe(404);expect(db.prepare("SELECT 1 FROM media WHERE id='m1'").get()).toBeTruthy();
+ expect((await request('/library.db',{},cookie)).status).toBe(404);const original=await request('/api/media/m1/original',{},cookie);expect(original.status).toBe(200);expect(original.headers.get('content-disposition')).toContain('attachment');expect((await original.arrayBuffer()).byteLength).toBeGreaterThan(0);expect(db.prepare("SELECT 1 FROM media WHERE id='m1'").get()).toBeTruthy();
 });
 it('expires a pairing code after five failures and invalidates devices on revoke, policy change and restart',async()=>{
  const state=await command({type:'lan.pair',accountId:admin});const wrong=state.pairing.code==='000000'?'111111':'000000';for(let i=0;i<5;i++)expect((await request('/api/pair',{method:'POST',body:JSON.stringify({code:wrong})})).status).toBe(401);
@@ -137,7 +164,13 @@ it('streams photos and video byte ranges, handles HEAD and rejects unsupported f
  const cookie=await pair();const range=await request('/api/media/video/video',{headers:{Range:'bytes=2-5'}},cookie);expect(range.status).toBe(206);expect(range.headers.get('content-range')).toBe('bytes 2-5/10');expect(await range.text()).toBe('2345');
  const head=await request('/api/media/video/video',{method:'HEAD'},cookie);expect(head.headers.get('content-length')).toBe('10');expect(await head.text()).toBe('');expect((await request('/api/media/video/video',{headers:{Range:'bytes=99-100'}},cookie)).status).toBe(416);
  const photo=await request('/api/media/m1/preview',{},cookie);expect(photo.headers.get('content-type')).toBe('image/webp');expect((await photo.arrayBuffer()).byteLength).toBeGreaterThan(0);
- db.prepare("UPDATE media SET absolute_path=?,file_name='clip.avi' WHERE id='video'").run(path.join(root,'clip.avi'));expect((await request('/api/media/video/video',{},cookie)).status).toBe(415);
+ for(const [ext,type] of [['avi','video/x-msvideo'],['mkv','video/x-matroska']]){
+  const file=path.join(root,'clip.'+ext);await writeFile(file,'0123456789');
+  db.prepare("UPDATE media SET absolute_path=? WHERE id='video'").run(file);
+  const result=await request('/api/media/video/video',{headers:{Range:'bytes=2-5'}},cookie);
+  expect(result.status).toBe(206);expect(result.headers.get('content-type')).toBe(type);expect(await result.text()).toBe('2345');
+ }
+ db.prepare("UPDATE media SET absolute_path=? WHERE id='video'").run(path.join(root,'clip.unknown'));expect((await request('/api/media/video/video',{},cookie)).status).toBe(415);
  expect(db.prepare("SELECT 1 FROM tasks WHERE kind='video-preview'").get()).toBeUndefined();
 });
 it('reauthorizes conditional image reads and preserves source resolution only on explicit full preview',async()=>{
@@ -167,7 +200,7 @@ it('parses single video byte ranges and accepts only private IPv4 peers',()=>{
 
 it('returns minimal PC version info only to an active authenticated session without listing or scanning',async()=>{
  expect((await request('/api/server-info')).status).toBe(401);const cookie=await pair(),before=db.prepare('SELECT COUNT(*) AS n FROM tasks').get();
- const response=await request('/api/server-info',{},cookie);expect(response.status).toBe(200);expect(await response.json()).toEqual({name:'Lumina',version:appVersion,access:'view-only'});expect(response.headers.get('cache-control')).toBe('no-store');expect(db.prepare('SELECT COUNT(*) AS n FROM tasks').get()).toEqual(before);
+ const response=await request('/api/server-info',{},cookie);expect(response.status).toBe(200);expect(await response.json()).toEqual({name:'Lumina',version:appVersion,access:'account-controlled'});expect(response.headers.get('cache-control')).toBe('no-store');expect(db.prepare('SELECT COUNT(*) AS n FROM tasks').get()).toEqual(before);
  await request('/api/logout',{method:'POST'},cookie);expect((await request('/api/server-info',{},cookie)).status).toBe(401);
 });
 
@@ -200,4 +233,42 @@ it('uses the desktop file-time default and identical explicit ordering through p
  const expected=(await command({type:'media.search',query:'',sortBy:'fileTime',sort:'desc',limit:1000})).map((row:any)=>row.id),first=await (await request('/api/media',{},cookie)).json(),second=await (await request('/api/media?offset='+first.nextOffset,{},cookie)).json();
  expect([...ids(first),...ids(second)]).toEqual(expected);expect(new Set([...ids(first),...ids(second)]).size).toBe(expected.length);
  expect((await request('/api/media?sortBy=invalid',{},cookie)).status).toBe(400);
+});
+
+it('returns opaque file identities that join legacy Windows path aliases without joining independent copies',async()=>{
+ const source=path.join(root,'movie.mp4'),other=path.join(root,'another','movie.mp4');
+ const aliases=process.platform==='win32'?[source,source.toUpperCase(),source.replaceAll('\\','/'),path.toNamespacedPath(source)]:[source,other];
+ const insert=db.prepare("INSERT INTO media(id,absolute_path,file_name,kind,size_bytes,modified_at_ms,fingerprint) VALUES(?,?,?,'video',100,1,?)");
+ for(const [i,file] of aliases.entries())insert.run('v'+i,file,'movie.mp4','fingerprint-'+i);
+ if(process.platform==='win32')insert.run('independent',other,'movie.mp4','fingerprint-independent');
+ const cookie=await pair(),response=await request('/api/media?kind=video',{},cookie),body=await response.json();
+ expect(body.items).toHaveLength(aliases.length+(process.platform==='win32'?1:0));
+ expect(body.items.every((v:any)=>/^[a-f0-9]{64}$/u.test(v.sourceKey))).toBe(true);
+ expect(new Set(body.items.filter((v:any)=>v.id!=='independent').map((v:any)=>v.sourceKey)).size).toBe(process.platform==='win32'?1:2);
+ if(process.platform==='win32')expect(body.items.find((v:any)=>v.id==='independent').sourceKey).not.toBe(body.items.find((v:any)=>v.id==='v0').sourceKey);
+ expect(JSON.stringify(body)).not.toContain(root);
+});
+
+it('rewraps H.264 and converts only PCM audio, reuses a seekable MP4 and respects visibility',async()=>{
+ const source=path.join(root,'movie.mkv');
+ await runFfmpeg(['-v','error','-f','lavfi','-i','testsrc2=size=320x240:rate=10','-f','lavfi','-i','sine=frequency=440','-t','1','-c:v','libx264','-threads','2','-pix_fmt','yuv420p','-c:a','pcm_s16le',source]);
+ const info=await stat(source);
+ db.prepare("INSERT INTO media(id,absolute_path,file_name,kind,size_bytes,modified_at_ms,fingerprint) VALUES('movie',?,'movie.mkv','video',?,1,'fixture')").run(source,info.size);
+ const cookie=await pair(),session=randomUUID(),endpoint='/api/media/movie/playback',params='?session='+session;
+ const post={method:'POST',body:JSON.stringify({action:'remux',session})};
+ expect((await request(endpoint,post)).status).toBe(401);
+ expect((await request(endpoint,post,cookie)).status).toBe(200);
+ await vi.waitFor(async()=>expect((await (await request(endpoint+'-status'+params,{},cookie)).json()).state).toBe('ready'),{timeout:12000});
+ const result=await request(endpoint+params,{headers:{Range:'bytes=4-7'}},cookie);
+ expect(result.status).toBe(206);expect(await result.text()).toBe('ftyp');
+ const cached=db.prepare("SELECT file_path AS file FROM cache_inventory WHERE present=1 AND file_name LIKE 'playback-%'").get() as {file:string};
+ expect(await probeVideoMetadata(cached.file)).toMatchObject({videoCodec:'h264',audioCodec:'aac'});
+ const before=await stat(cached.file),other=randomUUID();
+ await request(endpoint,{method:'POST',body:JSON.stringify({action:'remux',session:other})},cookie);
+ await vi.waitFor(async()=>expect((await (await request(endpoint+'-status?session='+other,{},cookie)).json()).state).toBe('ready'));
+ expect((await stat(cached.file)).mtimeMs).toBe(before.mtimeMs);
+ expect(db.prepare("SELECT 1 FROM tasks WHERE kind='video-preview'").get()).toBeUndefined();
+ hideMedia(db,'movie');service.lan.revalidate();
+ expect((await request(endpoint+'?session='+other,{},cookie)).status).toBe(404);
+ expect((await request(endpoint,post,cookie)).status).toBe(404);
 });

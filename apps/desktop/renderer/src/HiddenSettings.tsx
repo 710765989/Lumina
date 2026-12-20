@@ -1,3 +1,4 @@
+import {CollapsibleSetting} from './CollapsibleSetting';
 import {announceFirstHide} from './HiddenNotice';
 import {useEffect,useRef,useState} from 'react';
 import {ActionButton} from './ActionControls';
@@ -9,7 +10,7 @@ import {useModalEscape} from './useModalEscape';
 export function HiddenSettings({onOpenHidden,onChanged}:{onOpenHidden:()=>void;onChanged:()=>Promise<void>}){
  useSecurity();const [tags,setTags]=useState(false),[directories,setDirectories]=useState(false);
  if(!(['manageHiddenMedia','manageHiddenTags','manageHiddenDirectories'] as const).some(key=>allowed(key)))return null;
- return <section className="settings-panel hidden-library-entry"><div className="section-head"><div><h3>{t('隐藏图库')}</h3><p>{t('集中管理隐藏媒体、标签和目录；隐藏不会加密原文件。')}</p></div><div className="section-actions">{allowed('manageHiddenMedia')&&<ActionButton className="ghost" onClick={onOpenHidden}>{t('打开隐藏图库')}</ActionButton>}{allowed('manageHiddenTags')&&<ActionButton className="ghost" onClick={()=>setTags(true)}>{t('管理隐藏标签')}</ActionButton>}{allowed('manageHiddenDirectories')&&<ActionButton className="ghost" onClick={()=>setDirectories(true)}>{t('管理隐藏目录')}</ActionButton>}</div></div>{tags&&<HiddenTagsDialog onClose={()=>setTags(false)} onChanged={onChanged}/>}{directories&&<HiddenDirectoriesDialog onClose={()=>setDirectories(false)} onChanged={onChanged}/>}</section>;
+ return <CollapsibleSetting id="account-hidden" title="隐藏图库"><section className="settings-panel hidden-library-entry"><div className="section-head"><div><h3>{t('隐藏图库')}</h3><p>{t('集中管理隐藏媒体、标签和目录；隐藏不会加密原文件。')}</p></div><div className="section-actions">{allowed('manageHiddenMedia')&&<ActionButton className="ghost" onClick={onOpenHidden}>{t('打开隐藏图库')}</ActionButton>}{allowed('manageHiddenTags')&&<ActionButton className="ghost" onClick={()=>setTags(true)}>{t('管理隐藏标签')}</ActionButton>}{allowed('manageHiddenDirectories')&&<ActionButton className="ghost" onClick={()=>setDirectories(true)}>{t('管理隐藏目录')}</ActionButton>}</div></div>{tags&&<HiddenTagsDialog onClose={()=>setTags(false)} onChanged={onChanged}/>}{directories&&<HiddenDirectoriesDialog onClose={()=>setDirectories(false)} onChanged={onChanged}/>}</section></CollapsibleSetting>;
 }
 type Root={id:string;label:string;absolutePath:string;enabled:boolean;hidden?:boolean};
 function HiddenDirectoriesDialog({onClose,onChanged}:{onClose:()=>void;onChanged:()=>Promise<void>}){

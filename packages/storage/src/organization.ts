@@ -42,7 +42,7 @@ export function readMediaRows(rows: unknown[]): OrganizedMedia[] {
   return (rows as any[]).map(({ metadataJson, ...row }) => ({ ...row, hidden: Boolean(row.hidden), metadata: JSON.parse(metadataJson ?? '{}') }));
 }
 export function rawMedia(db: LuminaDatabase, id: string): OrganizedMedia | undefined {
-  return readMediaRows(db.prepare(`SELECT ${mediaColumns} FROM media m WHERE m.id=?`).all(id))[0];
+  return readMediaRows(db.prepare(`SELECT ${mediaColumns} FROM media m WHERE m.id=COALESCE((SELECT media_id FROM main.media_id_redirects WHERE alias_id=?),?)`).all(id,id))[0];
 }
 export function settings(db: LuminaDatabase) {
   const row = db.prepare("SELECT value_json FROM settings WHERE key='organization'").get() as { value_json: string } | undefined;
@@ -279,7 +279,7 @@ export function mergeTags(db: LuminaDatabase, source: string, target: string, re
 }
 export function updateMetadata(db: LuminaDatabase, id: string, changes: Record<string, unknown>) {
   const previous = rawMedia(db, id); if (!previous) throw new Error('媒体不存在');
-  db.prepare(`INSERT INTO media_details(media_id,metadata_json) VALUES(?,?) ON CONFLICT(media_id) DO UPDATE SET metadata_json=excluded.metadata_json`).run(id, JSON.stringify({ ...previous.metadata, ...changes }));
+  db.prepare(`INSERT INTO media_details(media_id,metadata_json) VALUES(?,?) ON CONFLICT(media_id) DO UPDATE SET metadata_json=excluded.metadata_json`).run(previous.id, JSON.stringify({ ...previous.metadata, ...changes }));
 }
 
 // Hide emptied containers only when indexed content or descendants were filtered;

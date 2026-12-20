@@ -17,3 +17,11 @@ it('collapses recognized renamed companions only when their photo matches the cu
  expect(collapseMediaPairs([video,other],pairs)).toEqual([video,other]);
  expect(collapseMediaPairs([photo,video,other],new Map())).toEqual([photo,video,other]);
 });
+
+it('collapses four index aliases of one source while preserving distinct same-name sources and stable selection IDs',()=>{
+ const aliases=[0,1,2,3].map(i=>({id:'alias-'+i,sourceKey:'one-file',name:'same.mp4'}));
+ const first=mergeMediaPage([],aliases.slice(0,2),true);
+ const next=mergeMediaPage(first,[...aliases.slice(2),{id:'independent',sourceKey:'other-file',name:'same.mp4'}]);
+ expect(next).toEqual([{id:'alias-0',sourceKey:'one-file',name:'same.mp4'},{id:'independent',sourceKey:'other-file',name:'same.mp4'}]);
+ expect(mergeMediaPage(next,[{id:'alias-0',sourceKey:'renamed-file',name:'renamed.mp4'},{id:'new-old-path',sourceKey:'one-file',name:'same.mp4'}])).toHaveLength(3);
+});

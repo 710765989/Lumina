@@ -1,11 +1,12 @@
 import {createRequire} from 'node:module';
 import {readFile,writeFile,mkdir} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
+import {createServer} from 'node:net';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import {launchIsolated} from './electron-test-harness.mjs';
 const require=createRequire(import.meta.url),sharp=require('../apps/desktop/node_modules/sharp'),ffmpeg=require('../packages/core/node_modules/ffmpeg-static');
-const {desktop,page,qaRoot,command,errors}=await launchIsolated(process.argv[2],'m4-live-pair'),checks=[];
+const {desktop,page,qaRoot,command,errors}=await launchIsolated(process.argv[2],'m4-live-pair',{launchTimeout:60000}),checks=[];
 const version=JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8')).version,timer=setTimeout(()=>void desktop.close(),120000),pass=name=>{checks.push(name);console.log('PASS '+name);};
 async function until(check){const began=Date.now();while(!await check()){if(Date.now()-began>30000)throw Error('等待实况验收状态超时');await new Promise(resolve=>setTimeout(resolve,80));}}
 try{
@@ -20,5 +21,36 @@ try{
  for(const item of media)await command({type:'media.thumbnail',id:item.id});await page.reload();await page.locator('.app-header').waitFor();
  await until(async()=>await page.locator('.media-card:visible').count()===4);assert.equal(await page.locator(`[data-media-id="${independent.id}"]`).count(),1);assert.equal(await page.locator(`[data-media-id="${ordinary.id}"] [data-live="true"]`).count(),0);await page.screenshot({path:path.join(qaRoot,'desktop-independent-live.png')});pass('桌面图库只合并真实配对，同名独立视频保持可见，普通照片无实况标识');
  await page.locator(`[data-media-id="${paired.id}"]`).dblclick();const viewer=page.getByRole('dialog',{name:'媒体查看器',exact:true});await viewer.waitFor();await until(async()=>await viewer.locator('.filmstrip-canvas>button[data-film-index]').count()===4);assert.equal(await viewer.locator('.filmstrip').getByRole('button',{name:'ordinary.mp4',exact:true}).count(),1);assert.equal(await viewer.locator('.filmstrip').getByRole('button',{name:'pair.mp4',exact:true}).count(),0);await page.screenshot({path:path.join(qaRoot,'desktop-live-filmstrip.png')});pass('胶片条保留独立视频，实况片段只随照片显示');
+ await page.keyboard.press('Escape');await viewer.waitFor({state:'hidden'});
+ const androidRoot=path.join(qaRoot,'exports');await mkdir(androidRoot);
+ const markerTail=Buffer.from('vivo{"com.android.camera.livephoto":"1700000000123456ab8900000000","version":2104}');
+ const base=path.join(androidRoot,'IMG_20000101_000000');
+ await writeFile(base+'.jpg',Buffer.concat([photo,Buffer.alloc(2200000),markerTail]));
+ await writeFile(base+'.mp4',Buffer.concat([movie,markerTail,Buffer.alloc(1700)]));
+ await command({type:'roots.addAndScan',absolutePath:androidRoot});
+ const all=await command({type:'media.list',limit:20}),still=all.find(x=>x.absolutePath===base+'.jpg'),sidecar=all.find(x=>x.absolutePath===base+'.mp4');
+ assert(still&&sidecar);assert(!(await command(playlist)).includes(sidecar.id));
+ await page.reload();await page.locator('.app-header').waitFor();
+ const card=page.locator('[data-media-id="'+still.id+'"]');
+ await until(async()=>await card.locator('[data-live="true"]').count()===1&&await page.locator('[data-media-id="'+sidecar.id+'"]').count()===0);
+ assert.deepEqual(await command({type:'media.livePhotoBundle',id:still.id}),[still.id,sidecar.id]);
+ await card.dblclick();await viewer.waitFor();
+ await until(()=>viewer.locator('.live-photo video').evaluateAll(nodes=>nodes.some(video=>video.videoWidth>0&&!video.paused&&video.currentTime>0)));
+ assert.equal(await viewer.locator('.filmstrip').getByRole('button',{name:path.basename(sidecar.absolutePath),exact:true}).count(),0);
+ pass('尾部编号匹配的 JPG 和 MP4 在图库、胶片中只显示一项，大图可自动播放，操作范围包含两份文件');
+ const probe=createServer();await new Promise(r=>probe.listen(0,'127.0.0.1',r));const port=probe.address().port;await new Promise(r=>probe.close(r));
+ const state=await command({type:'lan.start',address:'127.0.0.1',port}),pair=await command({type:'lan.pair',accountId:'local'});
+ const event=desktop.waitForEvent('window');
+ await desktop.evaluate(async({BrowserWindow},url)=>{
+  const w=new BrowserWindow({width:410,height:900,show:true,webPreferences:{partition:'android-pair-test',nodeIntegration:false,contextIsolation:true}});
+  w.setContentSize(390,844);await w.loadURL(url);
+ },state.url);
+ const phone=await event;phone.setDefaultTimeout(15000);phone.on('pageerror',e=>errors.push(e.message));
+ await phone.getByLabel('配对码',{exact:true}).fill(pair.pairing.code);
+ await phone.getByRole('button',{name:'连接图库',exact:true}).click();
+ await phone.getByRole('button',{name:path.basename(still.absolutePath),exact:true}).click();
+ await phone.waitForFunction(()=>[...document.querySelectorAll('.viewer-live video')].some(v=>v.videoWidth>0&&!v.paused&&v.currentTime>0));
+ assert.equal(await phone.locator('.mobile-media[data-media-id="'+sidecar.id+'"]').count(),0);
+ pass('手机模拟窗口中配对 MP4 自动播放，图库列表不重复展示视频');
  assert.deepEqual(errors,[]);await writeFile(path.join(qaRoot,'checks.json'),JSON.stringify({ok:true,version,localOnly:true,realUserDatabaseAccessed:false,checks,errors},null,2));console.log(JSON.stringify({ok:true,qaRoot,checks:checks.length}));
 }catch(error){console.error('QA ROOT '+qaRoot);await page.screenshot({path:path.join(qaRoot,'failure.png')}).catch(()=>{});throw error;}finally{clearTimeout(timer);await desktop.close().catch(()=>{});}

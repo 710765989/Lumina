@@ -2,7 +2,8 @@ import React,{createContext,useContext,useEffect,useMemo,useRef,useState} from '
 import {translator,type Language} from './i18n';
 
 type Entry={ratio:number;area:number;set:(playing:boolean)=>void};
-type LiveInfo={live:boolean;companionId?:string};
+type LiveInfo={live:boolean;companionId?:string;canExportPair?:boolean};
+export type MotionKind='paired'|'embedded';
 class LiveSlots{
  entries=new Map<HTMLElement,Entry>();
  onPair?:(photoId:string,videoId:string)=>void;
@@ -32,7 +33,7 @@ export function LiveBadge({enabled,language,onToggle}:{enabled:boolean;language:
  const t=translator(language);
  return <button type="button" className="live-badge" aria-label={t(enabled?'关闭实况':'开启实况')} title={t(enabled?'关闭实况':'开启实况')} onClick={event=>{event.stopPropagation();onToggle();}}><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" strokeWidth="1.5"/>{enabled&&<circle cx="8" cy="8" r="3.5" fill="currentColor"/>}</svg>{t('实况')}</button>;
 }
-export function LivePhoto({id,enabled,viewer=false,language,onToggle}:{id:string;enabled:boolean;viewer?:boolean;language:Language;onToggle:()=>void}){
+export function LivePhoto({id,enabled,viewer=false,language,onToggle,onMotion}:{id:string;enabled:boolean;viewer?:boolean;onMotion?:(kind:MotionKind|undefined)=>void;language:Language;onToggle:()=>void}){
  const [live,setLive]=useState(false),[visible,setVisible]=useState(viewer),[playing,setPlaying]=useState(viewer&&!document.hidden),[ready,setReady]=useState(false),[failed,setFailed]=useState(false);
  const root=useRef<HTMLDivElement>(null),video=useRef<HTMLVideoElement>(null),slots=useContext(Slots),t=translator(language);
  useEffect(()=>{
@@ -45,7 +46,11 @@ export function LivePhoto({id,enabled,viewer=false,language,onToggle}:{id:string
   if(!visible)return;
   if(slots){let valid=true;void slots.read(id).then(value=>{if(valid){setLive(value.live);if(value.live&&value.companionId)slots.onPair?.(id,value.companionId);}}).catch(()=>{});return()=>{valid=false;};}
   const abort=new AbortController();const timeout=setTimeout(()=>abort.abort(),10000);
-  void fetch(`/api/media/${id}/live-info`,{credentials:'same-origin',cache:'no-store',signal:abort.signal}).then(async response=>{if(!response.ok)throw Error();return response.json();}).then(value=>setLive(value.live===true)).catch(()=>{}).finally(()=>clearTimeout(timeout));
+  void fetch(`/api/media/${id}/live-info`,{credentials:'same-origin',cache:'no-store',signal:abort.signal}).then(async response=>{if(!response.ok)throw Error();return response.json();}).then((value:LiveInfo)=>{
+   if(abort.signal.aborted)return;
+   setLive(value.live===true);
+   onMotion?.(!value.live||value.canExportPair===false?undefined:value.companionId?'paired':'embedded');
+  }).catch(()=>{}).finally(()=>clearTimeout(timeout));
   return()=>{clearTimeout(timeout);abort.abort();};
  },[id,visible,slots]);
  useEffect(()=>{setFailed(false);setReady(false);},[id,enabled]);

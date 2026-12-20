@@ -1,5 +1,5 @@
 import {z} from 'zod';
-export const appVersion='2.0.0';
+export const appVersion='2.4.28';
 export const historyPolicySchema=z.object({
  enabled:z.boolean().default(false),archive:z.boolean().default(true),directory:z.string().max(4096).default(''),
  template:z.string().trim().min(1).max(80).regex(/^[^<>:"/\\|?*\x00-\x1f]+$/u,'文件名不能包含特殊字符').default('Lumina-任务履历-{年月日}'),
@@ -7,6 +7,10 @@ export const historyPolicySchema=z.object({
 });
 export type HistoryPolicy=z.infer<typeof historyPolicySchema>;
 export const dataProtectionCommandSchema=z.discriminatedUnion('type',[
+ z.object({type:z.literal('database.status')}),
+ z.object({type:z.literal('database.preview'),directory:z.string().min(1).max(4096)}),
+ z.object({type:z.literal('database.schedule'),token:z.string().uuid(),keep:z.boolean(),confirm:z.literal(true)}),
+ z.object({type:z.literal('database.cancel')}),
  z.object({type:z.literal('backup.status')}),
  z.object({type:z.literal('backup.create'),directory:z.string().min(1).max(4096),preferences:z.record(z.string().max(65536)).default({})}),
  z.object({type:z.literal('backup.preview'),directory:z.string().min(1).max(4096)}),
